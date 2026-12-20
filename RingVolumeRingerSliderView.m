@@ -45,18 +45,18 @@
     if (bell) _bellIcon.image = bell;
 
     [NSLayoutConstraint activateConstraints:@[
-        _bellIcon.leadingAnchor.constraintEqualToAnchor:self.leadingAnchor],
-        _bellIcon.centerYAnchor.constraintEqualToAnchor:self.centerYAnchor],
-        _bellIcon.widthAnchor.constraintEqualToConstant(26.0),
-        _bellIcon.heightAnchor.constraintEqualToConstant(26.0),
+        [_bellIcon.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [_bellIcon.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [_bellIcon.widthAnchor constraintEqualToConstant:26.0],
+        [_bellIcon.heightAnchor constraintEqualToConstant:26.0],
 
-        _slider.leadingAnchor.constraintEqualToAnchor:_bellIcon.trailingAnchor constant:8.0),
-        _slider.centerYAnchor.constraintEqualToAnchor:self.centerYAnchor),
+        [_slider.leadingAnchor constraintEqualToAnchor:_bellIcon.trailingAnchor constant:8.0],
+        [_slider.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
 
-        _percentLabel.leadingAnchor.constraintEqualToAnchor:_slider.trailingAnchor constant:8.0),
-        _percentLabel.trailingAnchor.constraintEqualToAnchor:self.trailingAnchor),
-        _percentLabel.centerYAnchor.constraintEqualToAnchor:self.centerYAnchor),
-        _percentLabel.widthAnchor.constraintEqualToConstant(40.0),
+        [_percentLabel.leadingAnchor constraintEqualToAnchor:_slider.trailingAnchor constant:8.0],
+        [_percentLabel.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [_percentLabel.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [_percentLabel.widthAnchor constraintEqualToConstant:40.0],
     ]];
 }
 

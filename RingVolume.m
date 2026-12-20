@@ -105,10 +105,10 @@ static void RVAttachRingerView(id vc) {
     [parent addSubview:sliderView];
 
     [NSLayoutConstraint activateConstraints:@[
-        sliderView.topAnchor.constraintEqualToAnchor:systemSlider.bottomAnchor constant:8.0),
-        sliderView.leadingAnchor.constraintEqualToAnchor:systemSlider.leadingAnchor),
-        sliderView.trailingAnchor.constraintEqualToAnchor:systemSlider.trailingAnchor),
-        sliderView.heightAnchor.constraintEqualToConstant:32.0),
+        [sliderView.topAnchor constraintEqualToAnchor:systemSlider.bottomAnchor constant:8.0],
+        [sliderView.leadingAnchor constraintEqualToAnchor:systemSlider.leadingAnchor],
+        [sliderView.trailingAnchor constraintEqualToAnchor:systemSlider.trailingAnchor],
+        [sliderView.heightAnchor constraintEqualToConstant:32.0],
     ]];
 
     objc_setAssociatedObject(vc, &kRVSliderViewKey, sliderView, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
