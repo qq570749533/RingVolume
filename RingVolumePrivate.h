@@ -20,7 +20,6 @@ NS_ASSUME_NONNULL_BEGIN
 // SpringBoard 音量控制持有者，内部持有 SBRingerControl（ivar _ringerControl）。
 @interface SBVolumeControl : NSObject
 + (instancetype)sharedInstance;
-- (id)ringerControl;
 @end
 
 // 铃声静音控制。
@@ -43,9 +42,8 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)sharedInstance;
 @end
 
-// 滑条基类：value 为 0..1。
+// 滑条基类。
 @interface CCUIBaseSliderView : UIControl
-@property (nonatomic, assign) float value;
 @end
 
 @interface MRUContinuousSliderView : CCUIBaseSliderView

@@ -36,6 +36,7 @@ static MRUContinuousSliderView *RVSecondarySlider(UIView *root);
 static MRUContinuousSliderView *RVPrimarySlider(UIView *root);
 static void RVInstallRingerHooks(void);
 static void RVSetFrameSnap(UIView *v, CGRect f);
+static void RVSetMuted(BOOL muted);
 
 // 读取系统滑条圆角（continuousSliderCornerRadius），缺失返回 0。
 static CGFloat RVSliderCornerRadius(id slider) {
@@ -260,12 +261,7 @@ static void RVToggleMute(void) {
             [rc toggleRingerMute];
             return;
         }
-        BOOL target = !RVRingerMuted();
-        if ([rc respondsToSelector:@selector(setRingerMuted:)]) {
-            [rc setRingerMuted:target];
-        } else if ([rc respondsToSelector:@selector(setIsMuted:)]) {
-            [rc setValue:@(target) forKey:@"isMuted"];
-        }
+        RVSetMuted(!RVRingerMuted());
     } @catch (...) {
     }
 }
