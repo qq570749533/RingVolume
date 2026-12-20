@@ -10,6 +10,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) void (^onVolumeChange)(float value);
 /// 点按铃铛切换静音。
 @property (nonatomic, copy, nullable) void (^onToggleMute)(void);
+/// 滑条到 0% / 离开 0% 时联动静音状态（YES=静音，NO=响铃）。
+@property (nonatomic, copy, nullable) void (^onMuteChange)(BOOL muted);
 
 /// 当前铃声值（0..1）。
 @property (nonatomic, assign) float ringerValue;

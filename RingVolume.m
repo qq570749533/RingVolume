@@ -255,6 +255,20 @@ static void RVToggleMute(void) {
     }
 }
 
+// 滑条联动：直接写入目标静音态。
+static void RVSetMuted(BOOL muted) {
+    @try {
+        SBRingerControl *rc = RVRingerControl();
+        if (!rc) return;
+        if ([rc respondsToSelector:@selector(setRingerMuted:)]) {
+            [rc setRingerMuted:muted];
+        } else if ([rc respondsToSelector:@selector(setIsMuted:)]) {
+            [rc setValue:@(muted) forKey:@"isMuted"];
+        }
+    } @catch (...) {
+    }
+}
+
 #pragma mark - 挂载与布局
 
 static RingVolumeRingerSliderView *RVExistingRinger(UIView *root) {
@@ -456,6 +470,11 @@ static void RVAttachRingerView(id vc) {
                 RingVolumeRingerSliderView *view = weakView;
                 if (view) [view setRingerVolume:RVRingerVolume() muted:RVRingerMuted()];
             };
+            rv.onMuteChange = ^(BOOL muted) {
+                RVSetMuted(muted);
+                RingVolumeRingerSliderView *view = weakView;
+                if (view) [view setRingerVolume:RVRingerVolume() muted:RVRingerMuted()];
+            };
 
             [rv setRingerVolume:RVRingerVolume() muted:RVRingerMuted()];
             root.clipsToBounds = NO;
@@ -653,7 +672,7 @@ __attribute__((constructor)) static void RVInstall(void) {
             }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.4.3" forKey:@"version"];
+            [marker setObject:@"1.4.4" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }

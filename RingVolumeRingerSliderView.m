@@ -95,8 +95,17 @@
 
 - (void)applyValue:(float)v {
     self.ringerValue = v;
+
+    // 拖到 0% 即静音显斜杠，离开 0% 恢复铃铛；状态变化时回调主插件写入控制。
+    BOOL wantMuted = (v <= 0.001);
+    if (wantMuted != self.muted) {
+        self.muted = wantMuted;
+        if (self.onMuteChange) self.onMuteChange(wantMuted);
+    }
+
     [self refreshFill];
     [self updateLabel];
+    [self refreshGlyph];
     [self fireHaptic];
     if (self.onVolumeChange) self.onVolumeChange(v);
 }
@@ -179,14 +188,17 @@
     self.ringerValue = MAX(0.0, MIN(1.0, volume));
     self.muted = muted;
 
-    NSString *name = muted ? @"bell.slash.fill" : @"bell.fill";
-    UIImage *img = [UIImage systemImageNamed:name] ?: [UIImage systemImageNamed:@"bell.fill"];
-    self.glyphView.image = img;
-    self.glyphView.alpha = 1.0;
-
+    [self refreshGlyph];
     [self refreshFill];
     [self updateLabel];
     [self setNeedsLayout];
+}
+
+- (void)refreshGlyph {
+    NSString *name = self.muted ? @"bell.slash.fill" : @"bell.fill";
+    UIImage *img = [UIImage systemImageNamed:name] ?: [UIImage systemImageNamed:@"bell.fill"];
+    self.glyphView.image = img;
+    self.glyphView.alpha = 1.0;
 }
 
 - (void)refreshFill {
