@@ -1,6 +1,6 @@
 Package: com.fan.ring
 Name: 铃声音量
-Version: 1.3.6
+Version: 1.3.7
 Architecture: iphoneos-arm64e
 Description: 铃声卡片加白色描边对齐媒体框；修复写不进音量(分类 Ringtone)；实心铃铛、标签带%并按阈值变色
 Maintainer: qq570749533

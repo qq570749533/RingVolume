@@ -240,21 +240,39 @@ static UIView *RVOverlayAncestor(UIView *root) {
     return nil;
 }
 
-// 递归收集祖先层里的 MRUCAPackageView（系统路由图标），排除卡片内的 CCUICAPackageView。
-static NSArray<UIView *> *RVPackageViews(UIView *view) {
-    NSMutableArray<UIView *> *a = [NSMutableArray array];
-    if (!view) return a;
+// 递归查找首个类名匹配的视图。
+static UIView *RVFindView(UIView *view, NSString *cls) {
+    if (!view || !cls) return nil;
     @try {
-        NSString *cn = NSStringFromClass(view.class);
-        if ([cn isEqualToString:@"MRUCAPackageView"]) [a addObject:view];
-        for (UIView *s in view.subviews) [a addObjectsFromArray:RVPackageViews(s)];
+        if ([NSStringFromClass(view.class) isEqualToString:cls]) return view;
+        for (UIView *s in view.subviews) {
+            UIView *hit = RVFindView(s, cls);
+            if (hit) return hit;
+        }
+    } @catch (...) {
+    }
+    return nil;
+}
+
+// 收集类名匹配的直接子视图（按 x 排序）。
+static NSArray<UIView *> *RVCollectDirect(UIView *parent, NSString *cls) {
+    NSMutableArray<UIView *> *a = [NSMutableArray array];
+    if (!parent) return a;
+    @try {
+        for (UIView *s in parent.subviews) {
+            if ([NSStringFromClass(s.class) isEqualToString:cls]) [a addObject:s];
+        }
+        [a sortUsingComparator:^NSComparisonResult(UIView *x, UIView *y) {
+            return x.frame.origin.x < y.frame.origin.x ? NSOrderedAscending : NSOrderedDescending;
+        }];
     } @catch (...) {
     }
     return a;
 }
 
-// 展开态：铃铛挂到外层 overlay，右卡上方，与系统喇叭同一行。
-// 不挪动、不隐藏任何系统路由包（避免和系统布局打架导致图标乱跑）。
+// 展开态：喇叭对齐左卡上方，铃铛对齐右卡上方，同一行。
+// 喇叭/路由是 MRUOutputDeviceAssetView，挂在 MRUVolumeBackgroundView 下；
+// 只改这一层的 frame（相对其真实父视图），不碰嵌套的 pkg，避免坐标系错乱。
 static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
     @try {
         if (!rv.glyphView) return;
@@ -268,15 +286,31 @@ static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
         UIView *overlay = RVOverlayAncestor(root);
         if (!overlay) return;
 
+        MRUContinuousSliderView *pri = RVPrimarySlider(root);
+        if (!pri) return;
+
+        CGRect leftRect = [pri convertRect:pri.bounds toView:overlay];
         CGRect rightRect = [rv convertRect:rv.bounds toView:overlay];
+        CGFloat leftCenterX = CGRectGetMidX(leftRect);
         CGFloat rightCenterX = CGRectGetMidX(rightRect);
 
-        // 取系统喇叭行的垂直中心作为铃铛对齐参考（只读，不改系统视图）。
+        UIView *bg = RVFindView(overlay, @"MRUVolumeBackgroundView");
+        NSArray<UIView *> *assets = RVCollectDirect(bg, @"MRUOutputDeviceAssetView");
+
         CGFloat iconCenterY = 165.0;
-        NSArray<UIView *> *pkgs = RVPackageViews(overlay);
-        if (pkgs.count >= 1) {
-            CGRect p0 = [pkgs[0] convertRect:pkgs[0].bounds toView:overlay];
-            iconCenterY = CGRectGetMidY(p0);
+        if (assets.count >= 1) {
+            UIView *speaker = assets[0];
+            CGRect spAbs = [speaker convertRect:speaker.bounds toView:overlay];
+            iconCenterY = CGRectGetMidY(spAbs);
+
+            // 把喇叭水平居中到左卡上方（坐标系换算到背景视图真实父级）。
+            CGPoint target = [overlay convertPoint:CGPointMake(leftCenterX, 0.0) toView:bg];
+            CGRect sf = speaker.frame;
+            sf.origin.x = target.x - sf.size.width / 2.0;
+            speaker.frame = sf;
+
+            // 隐藏第二个空路由占位。
+            if (assets.count >= 2) assets[1].hidden = YES;
         }
 
         // 铃铛挂到外层 overlay，右卡上方，与喇叭同一行。
@@ -372,7 +406,7 @@ __attribute__((constructor)) static void RVInstall(void) {
         @try {
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.3.6" forKey:@"version"];
+            [marker setObject:@"1.3.7" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }
