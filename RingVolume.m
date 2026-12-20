@@ -223,20 +223,20 @@ static void rv_viewDidLayoutSubviews(id self, SEL _cmd) {
     RVAttachRingerView(self);
 }
 
-// 安全 swizzle：若方法定义在目标类上，直接替换实现；
-// 若为继承自基类的方法，则在目标类上新增实现，避免改动基类方法表。
+// 安全 swizzle：class_addMethod 成功说明目标类原本没有自己实现（继承自基类），
+// 此时在目标类上新增实现并保留基类实现转发；已实现则直接替换实现。
+// 两种方式都不改动 UIViewController 基类方法表，避免 hook 泄漏到所有控制器。
 static void RVSwizzle(Class cls, SEL sel, IMP newImp, IMP *origOut) {
     @try {
         Method m = class_getInstanceMethod(cls, sel);
         if (!m) return;
-        Class defClass = method_getClass(m);
-        if (defClass != cls) {
-            const char *types = method_getTypeEncoding(m);
-            *origOut = method_getImplementation(m);
-            class_addMethod(cls, sel, newImp, types);
+        const char *types = method_getTypeEncoding(m);
+        IMP orig = method_getImplementation(m);
+        if (class_addMethod(cls, sel, newImp, types)) {
+            *origOut = orig;
         } else {
-            *origOut = method_getImplementation(m);
             method_setImplementation(m, newImp);
+            *origOut = orig;
         }
     } @catch (...) {
     }
