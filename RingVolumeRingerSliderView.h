@@ -17,6 +17,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// 卡片圆角（0 时按短边比例自动取）。
 @property (nonatomic, assign) CGFloat cornerRadius;
 
+/// 铃铛图标（供主插件挂到外层头部行对齐媒体图标）。
+@property (nonatomic, readonly) UIImageView *glyphView;
+
 - (void)setRingerVolume:(float)volume muted:(BOOL)muted;
 
 @end

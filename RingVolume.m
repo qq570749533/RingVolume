@@ -212,6 +212,76 @@ static MRUContinuousSliderView *RVPrimarySlider(UIView *root) {
     return nil;
 }
 
+// 找到外层 overlay 容器（宽度 >= 300 的祖先，不含 root 自身）。
+static UIView *RVOverlayAncestor(UIView *root) {
+    @try {
+        UIView *v = root.superview;
+        for (int i = 0; i < 4 && v; i++) {
+            if (v.bounds.size.width >= 300.0) return v;
+            v = v.superview;
+        }
+    } @catch (...) {
+    }
+    return nil;
+}
+
+// 递归收集祖先层里的 MRUCAPackageView（系统路由图标），排除卡片内的 CCUICAPackageView。
+static NSArray<UIView *> *RVPackageViews(UIView *view) {
+    NSMutableArray<UIView *> *a = [NSMutableArray array];
+    if (!view) return a;
+    @try {
+        NSString *cn = NSStringFromClass(view.class);
+        if ([cn isEqualToString:@"MRUCAPackageView"]) [a addObject:view];
+        for (UIView *s in view.subviews) [a addObjectsFromArray:RVPackageViews(s)];
+    } @catch (...) {
+    }
+    return a;
+}
+
+// 展开态头部图标：系统喇叭移到左卡上方，铃铛挂到右卡上方同一行。
+static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
+    @try {
+        if (!rv.glyphView) return;
+
+        // 紧凑态：铃铛收回卡片内。
+        if (!RVIsExpanded(root)) {
+            if (rv.glyphView.superview != rv) [rv addSubview:rv.glyphView];
+            return;
+        }
+
+        UIView *overlay = RVOverlayAncestor(root);
+        if (!overlay) return;
+
+        MRUContinuousSliderView *pri = RVPrimarySlider(root);
+        if (!pri) return;
+
+        CGRect leftRect = [pri convertRect:pri.bounds toView:overlay];
+        CGRect rightRect = [rv convertRect:rv.bounds toView:overlay];
+        CGFloat leftCenterX = CGRectGetMidX(leftRect);
+        CGFloat rightCenterX = CGRectGetMidX(rightRect);
+
+        NSArray<UIView *> *pkgs = RVPackageViews(overlay);
+        CGFloat iconCenterY = 165.0;
+        if (pkgs.count >= 1) {
+            CGRect p0 = [pkgs[0] convertRect:pkgs[0].bounds toView:overlay];
+            iconCenterY = CGRectGetMidY(p0);
+            // 喇叭移到左卡上方，垂直位置不变。
+            CGRect nf = CGRectMake(leftCenterX - p0.size.width / 2.0, p0.origin.y,
+                                   p0.size.width, p0.size.height);
+            pkgs[0].frame = nf;
+            // 隐藏第二个空路由包。
+            if (pkgs.count >= 2) pkgs[1].hidden = YES;
+        }
+
+        // 铃铛挂到外层 overlay，右卡上方，与喇叭同一行。
+        if (rv.glyphView.superview != overlay) {
+            [overlay addSubview:rv.glyphView];
+        }
+        rv.glyphView.frame = CGRectMake(rightCenterX - 18.0, iconCenterY - 18.0, 36.0, 36.0);
+    } @catch (...) {
+    }
+}
+
 static void RVAttachRingerView(id vc) {
     @try {
         // 门禁：只处理音量模块自身的控制器与内容视图。
@@ -240,6 +310,7 @@ static void RVAttachRingerView(id vc) {
         }
 
         RVLayoutRinger(root, rv);
+        RVLayoutHeader(root, rv);
         [rv setRingerVolume:RVRingerVolume() muted:RVRingerMuted()];
     } @catch (...) {
     }
@@ -295,7 +366,7 @@ __attribute__((constructor)) static void RVInstall(void) {
         @try {
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.3.3" forKey:@"version"];
+            [marker setObject:@"1.3.4" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }

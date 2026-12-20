@@ -3,9 +3,12 @@
 @interface RingVolumeRingerSliderView ()
 @property (nonatomic, strong) UIView *trackView;
 @property (nonatomic, strong) UIView *fillView;
-@property (nonatomic, strong) UIImageView *glyphView;
+@property (nonatomic, readwrite) UIImageView *glyphView;
 @property (nonatomic, strong) UILabel *percentLabel;
 @property (nonatomic, assign) BOOL muted;
+@property (nonatomic, assign) CGPoint touchStart;
+@property (nonatomic, assign) NSTimeInterval touchStartTime;
+@property (nonatomic, assign) BOOL touchMoved;
 @end
 
 @implementation RingVolumeRingerSliderView
@@ -49,13 +52,9 @@
 }
 
 - (void)setupGestures {
-    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc]
-        initWithTarget:self action:@selector(handlePan:)];
-    [self addGestureRecognizer:pan];
-
-    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
-        initWithTarget:self action:@selector(handleTap:)];
-    [self addGestureRecognizer:tap];
+    // 参考插件同款：直接覆写 touches*，不依赖手势识别器，避免被系统滑条拦截。
+    self.userInteractionEnabled = YES;
+    self.multipleTouchEnabled = NO;
 }
 
 - (void)layoutSubviews {
@@ -76,12 +75,14 @@
     CGFloat fillH = h * MAX(0.0, MIN(1.0, self.ringerValue));
     _fillView.frame = CGRectMake(0.0, h - fillH, b.size.width, fillH);
 
-    // 图标置顶，百分比标签居中，与系统媒体滑条对齐。
-    _glyphView.frame = CGRectMake((b.size.width - 34.0) / 2.0, 24.0, 34.0, 34.0);
+    // 铃铛若已被挂到外层头部行，则不在卡片内重新定位。
+    if (self.glyphView.superview == self) {
+        _glyphView.frame = CGRectMake((b.size.width - 34.0) / 2.0, 24.0, 34.0, 34.0);
+    }
     _percentLabel.frame = CGRectMake(0.0, (h - 18.0) / 2.0, b.size.width, 18.0);
 }
 
-#pragma mark - 手势
+#pragma mark - 触控（touches 直接处理）
 
 - (float)valueForY:(CGFloat)y inView:(UIView *)view {
     CGFloat h = view.bounds.size.height;
@@ -89,17 +90,41 @@
     return MAX(0.0, MIN(1.0, 1.0 - y / h));
 }
 
-- (void)handlePan:(UIPanGestureRecognizer *)pan {
-    CGPoint loc = [pan locationInView:self];
-    float v = [self valueForY:loc.y inView:self];
+- (void)applyValue:(float)v {
     self.ringerValue = v;
     [self refreshFill];
     [self updateLabel];
     if (self.onVolumeChange) self.onVolumeChange(v);
 }
 
-- (void)handleTap:(UITapGestureRecognizer *)tap {
-    if (self.onToggleMute) self.onToggleMute();
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    UITouch *t = [touches anyObject];
+    if (!t) return;
+    self.touchStart = [t locationInView:self];
+    self.touchStartTime = t.timestamp;
+    self.touchMoved = NO;
+    [self applyValue:[self valueForY:self.touchStart.y inView:self]];
+}
+
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    UITouch *t = [touches anyObject];
+    if (!t) return;
+    CGPoint loc = [t locationInView:self];
+    if (fabs(loc.x - self.touchStart.x) + fabs(loc.y - self.touchStart.y) > 8.0) {
+        self.touchMoved = YES;
+    }
+    [self applyValue:[self valueForY:loc.y inView:self]];
+}
+
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    UITouch *t = [touches anyObject];
+    // 短按且未拖动：切换静音。
+    if (!self.touchMoved && t && (t.timestamp - self.touchStartTime) < 0.35) {
+        if (self.onToggleMute) self.onToggleMute();
+    }
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
 }
 
 #pragma mark - 状态刷新
