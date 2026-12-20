@@ -1,18 +1,20 @@
 # RingVolume（铃声音量）
 
-在控制中心系统音量模块里追加一条铃声音量滑条 + 铃铛静音切换，注入
+在控制中心系统音量模块里复用系统第二条滑条（secondary）作为铃声槽，注入
 `com.apple.springboard`。面向 Dopamine 等 rootless 越狱，arm64e 单切片。
 
-> 首版为系统模块嫁接（graft）实现，滑条位置/外观需在真机上按反馈迭代。
+> 复用方案：不新建卡片、不重排媒体卡，媒体滑条保持系统原生布局；仅把第二条滑条
+> 释放为铃声槽，避开与系统布局拉扯。
 
 ## 行为
 
-- 挂载到 `MRUVolumeViewController` 的音量视图，展开态在媒体卡右侧并排追加铃声卡。
-- 铃声音量读写走 `AVSystemController sharedAVSystemController`，类别 `Ringtone`。
+- 挂载到 `MRUVolumeViewController` 的音量视图；展开态保持 `showSecondarySlider`
+  门控打开，把系统第二条滑条作为铃声槽，媒体滑条不做任何 frame/约束改写。
+- 铃声音量读写走 `AVSystemController sharedAVSystemController`，类别 `Ringtone`；
+  第二条滑条拖动回调 `secondarySliderValueDidChange:` 重定向写入铃声类别。
 - 铃声静音经初始化钩子捕获 `SBRingerControl`（兜底 `SBControlCenterRingerSwitchController` /
-  `SBSoundController` / `SBVolumeControl` 一层对象 ivar 解析）；点按铃铛切换静音，
+  `SBSoundController` / `SBVolumeControl` 一层对象 ivar 解析）；短按滑条切换静音，
   滑条拖到 0% 联动静音、离开 0% 恢复，铃铛在 `bell.fill` / `bell.slash.fill` 间切换。
-- 头部喇叭按非空标签识别真喇叭，解绑系统约束后居中到媒体卡上方；铃铛挂到铃声卡上方同行。
 
 ## 打包方式
 
@@ -21,7 +23,6 @@ CydiaSubstrate / Logos），再手搓 deb。CI 为 macOS runner，产物 artifac
 
 ```
 RingVolume.m                     挂载、模型层与 hook
-RingVolumeRingerSliderView.h/.m  铃铛 + 滑条 + 百分比标签视图
 RingVolumePrivate.h              用到的系统私有接口声明
 RingVolume.plist                 Filter → Bundles → com.apple.springboard
 control                          deb 元数据

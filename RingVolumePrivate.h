@@ -46,10 +46,15 @@ NS_ASSUME_NONNULL_BEGIN
 // 滑条基类：value 为 0..1。
 @interface CCUIBaseSliderView : UIControl
 @property (nonatomic, assign) float value;
+- (void)setGlyphImage:(UIImage *)image;
+- (void)setGlyphVisible:(BOOL)visible;
+- (void)setGlyphPackageDescription:(NSString *)description;
+- (void)setGlyphState:(id)state;
 @end
 
 @interface MRUContinuousSliderView : CCUIBaseSliderView
 @property (nonatomic, assign) CGFloat continuousSliderCornerRadius;
+- (void)setImageSymbolConfiguration:(id)configuration;
 @end
 
 // 控制中心音量模块的内容视图。
@@ -57,10 +62,15 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) MRUContinuousSliderView *primarySlider;
 @property (nonatomic, readonly) MRUContinuousSliderView *secondarySlider;
 @property (nonatomic, readonly) BOOL isExpanded;
+@property (nonatomic, readonly) BOOL showSecondarySlider;
+- (void)setShowSecondarySlider:(BOOL)show;
+- (void)setSecondaryInteractionEnabled:(BOOL)enabled;
 @end
 
 // MediaControls 音量模块控制器（16.5 内部类，按名解析）。
 @interface MRUVolumeViewController : UIViewController
+- (void)secondarySliderValueDidChange:(id)sender;
+- (void)primarySliderValueDidChange:(id)sender;
 @end
 
 NS_ASSUME_NONNULL_END
