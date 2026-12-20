@@ -1,8 +1,8 @@
 Package: com.fan.ring
 Name: 铃声音量
-Version: 1.5.2
+Version: 1.6.0
 Architecture: iphoneos-arm64e
-Description: 控制中心音量模块复用系统第二条滑条作为铃声槽，铃声百分比与静音切换
+Description: 控制中心音量模块追加自建铃声竖滑条与静音切换，铃声百分比、触感与铃铛图标
 Maintainer: qq570749533
 Author: qq570749533
 Section: Tweaks
