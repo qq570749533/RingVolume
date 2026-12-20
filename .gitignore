@@ -3,3 +3,4 @@ packages/
 verify/
 *.deb
 .DS_Store
+dl/
