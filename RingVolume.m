@@ -73,7 +73,8 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
             CGFloat gap = RVExpandedGap;
             CGFloat leftInset = MAX(0.0, (rootW - 2.0 * cardW - gap) / 2.0);
 
-            pri.frame = CGRectMake(leftInset, cardY, cardW, cardH);
+            CGRect priTarget = CGRectMake(leftInset, cardY, cardW, cardH);
+            if (!CGRectEqualToRect(pri.frame, priTarget)) pri.frame = priTarget;
             // 隐藏系统自带的第二条滑条，避免与铃声卡片重叠显示。
             if (sec) sec.hidden = YES;
             target = CGRectMake(leftInset + cardW + gap, cardY, cardW, cardH);
@@ -87,10 +88,12 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
             return;
         }
 
-        // 用 frame 算术，避免约束解析时序导致的偏移；每次布局都按最新槽位校正。
+        // 仅在槽位变化时重写 frame，避免拖动时每帧与系统布局打架造成晃动。
         rv.translatesAutoresizingMaskIntoConstraints = YES;
-        [NSLayoutConstraint deactivateConstraints:rv.constraints];
-        rv.frame = target;
+        if (!CGRectEqualToRect(rv.frame, target)) {
+            [NSLayoutConstraint deactivateConstraints:rv.constraints];
+            rv.frame = target;
+        }
     } @catch (...) {
     }
 }
@@ -116,15 +119,24 @@ static SBRingerControl *RVRingerControl(void) {
             id rc = [rcCls sharedInstance];
             if (rc) return (SBRingerControl *)rc;
         }
-        // 路径二：SBVolumeControl 持有者经 KVC 取内部 ringerControl。
+        // 路径二：SBVolumeControl 持有者经 KVC 取内部 ringerControl（含 soundController 嵌套）。
         Class vcCls = objc_getClass("SBVolumeControl");
         if (!vcCls || ![vcCls respondsToSelector:@selector(sharedInstance)]) return nil;
         id vc = [vcCls sharedInstance];
         if (!vc) return nil;
-        NSArray<NSString *> *keys = @[@"ringerControl", @"_ringerControl", @"ringer", @"_ringer"];
-        for (NSString *k in keys) {
+        NSArray<NSString *> *rcKeys = @[@"ringerControl", @"_ringerControl", @"ringer", @"_ringer"];
+        for (NSString *k in rcKeys) {
             id rc = [vc valueForKey:k];
             if (rc) return (SBRingerControl *)rc;
+        }
+        // 嵌套在 soundController 下再取一层。
+        for (NSString *sk in @[@"soundController", @"_soundController"]) {
+            id sc = [vc valueForKey:sk];
+            if (!sc) continue;
+            for (NSString *k in rcKeys) {
+                id rc = [sc valueForKey:k];
+                if (rc) return (SBRingerControl *)rc;
+            }
         }
     } @catch (...) {
     }
@@ -275,9 +287,8 @@ static NSArray<UIView *> *RVCollectDirect(UIView *parent, NSString *cls) {
     return a;
 }
 
-// 展开态：喇叭对齐左卡上方，铃铛对齐右卡上方，同一行。
-// 喇叭/路由是 MRUOutputDeviceAssetView，挂在 MRUVolumeBackgroundView 下；
-// 只改这一层的 frame（相对其真实父视图），不碰嵌套的 pkg，避免坐标系错乱。
+// 展开态：铃铛挂到外层 overlay 右卡上方，与系统喇叭同一行。
+// 只读系统喇叭位置取 Y，不挪动、不隐藏任何系统 asset（避免和系统布局打架导致图标消失/乱跑）。
 static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
     @try {
         if (!rv.glyphView) return;
@@ -294,28 +305,16 @@ static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
         MRUContinuousSliderView *pri = RVPrimarySlider(root);
         if (!pri) return;
 
-        CGRect leftRect = [pri convertRect:pri.bounds toView:overlay];
         CGRect rightRect = [rv convertRect:rv.bounds toView:overlay];
-        CGFloat leftCenterX = CGRectGetMidX(leftRect);
         CGFloat rightCenterX = CGRectGetMidX(rightRect);
 
+        // 只读：取系统喇叭行的垂直中心作为铃铛对齐参考。
+        CGFloat iconCenterY = 165.0;
         UIView *bg = RVFindView(overlay, @"MRUVolumeBackgroundView");
         NSArray<UIView *> *assets = RVCollectDirect(bg, @"MRUOutputDeviceAssetView");
-
-        CGFloat iconCenterY = 165.0;
         if (assets.count >= 1) {
-            UIView *speaker = assets[0];
-            CGRect spAbs = [speaker convertRect:speaker.bounds toView:overlay];
+            CGRect spAbs = [assets[0] convertRect:assets[0].bounds toView:overlay];
             iconCenterY = CGRectGetMidY(spAbs);
-
-            // 把喇叭水平居中到左卡上方（坐标系换算到背景视图真实父级）。
-            CGPoint target = [overlay convertPoint:CGPointMake(leftCenterX, 0.0) toView:bg];
-            CGRect sf = speaker.frame;
-            sf.origin.x = target.x - sf.size.width / 2.0;
-            speaker.frame = sf;
-
-            // 隐藏第二个空路由占位。
-            if (assets.count >= 2) assets[1].hidden = YES;
         }
 
         // 铃铛挂到外层 overlay，右卡上方，与喇叭同一行。
@@ -413,7 +412,7 @@ __attribute__((constructor)) static void RVInstall(void) {
         @try {
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.3.8" forKey:@"version"];
+            [marker setObject:@"1.3.9" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }

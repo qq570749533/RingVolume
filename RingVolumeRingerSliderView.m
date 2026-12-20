@@ -30,7 +30,8 @@
     _trackView = [[UIView alloc] init];
     _trackView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.10];
     _trackView.clipsToBounds = YES;
-    _trackView.layer.borderWidth = 0.0;
+    _trackView.layer.borderWidth = 1.0;
+    _trackView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.22].CGColor;
     [self addSubview:_trackView];
 
     _fillView = [[UIView alloc] init];
@@ -112,7 +113,8 @@
     }
 }
 
-// 从系统媒体卡背景（MTMaterialView）拷贝描边，保持两边边框一致。
+// 从系统媒体卡背景拷贝描边：先看滑条自身层，再看背景 MTMaterialView 层；
+// 仅在源边框宽度 > 0 时覆盖，否则保留默认细描边。
 - (void)copyBorderFrom:(UIView *)source {
     @try {
         if (!source) return;
@@ -120,8 +122,11 @@
         for (UIView *s in source.subviews) {
             if ([NSStringFromClass(s.class) isEqualToString:@"MTMaterialView"]) { material = s; break; }
         }
-        _trackView.layer.borderWidth = material.layer.borderWidth;
-        _trackView.layer.borderColor = material.layer.borderColor;
+        CALayer *cand = material.layer.borderWidth > 0 ? material.layer : source.layer;
+        if (cand.borderWidth > 0) {
+            _trackView.layer.borderWidth = cand.borderWidth;
+            _trackView.layer.borderColor = cand.borderColor;
+        }
     } @catch (...) {
     }
 }
