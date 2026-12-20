@@ -1,4 +1,4 @@
-// RingVolumeRingerSliderView —— 铃声音量滑条视图：铃铛图标 + 滑条 + 百分比标签。
+// RingVolumeRingerSliderView —— 铃声音量竖向滑条：圆角轨道 + 底部填充 + 铃铛图标 + 百分比。
 
 #import <UIKit/UIKit.h>
 
@@ -10,6 +10,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) void (^onVolumeChange)(float value);
 /// 点按铃铛切换静音。
 @property (nonatomic, copy, nullable) void (^onToggleMute)(void);
+
+/// 当前铃声值（0..1）。
+@property (nonatomic, assign) float ringerValue;
 
 - (void)setRingerVolume:(float)volume muted:(BOOL)muted;
 

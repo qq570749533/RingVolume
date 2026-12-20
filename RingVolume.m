@@ -1,12 +1,13 @@
-// RingVolume —— 控制中心音量模块追加铃声音量滑条与静音切换
+// RingVolume —— 控制中心音量模块追加铃声音量竖向滑条与静音切换
 // 目标进程：com.apple.springboard
 //
 // 纯 libobjc 原生运行时，不链接 CydiaSubstrate / Logos，rootless / roothide 均可加载。
-// 音量走 AVSystemController（RingerVolume 类别），静音走 SBRingerControl；
-// 挂载到 MediaControls MRUVolumeViewController 的现有音量视图下方。
-//
-// 所有私有类/KVC/UI 调用均以 @try/@catch + respondsToSelector 兜底，
-// 任何异常都不允许逃逸到被 hook 的生命周期，避免 SpringBoard 崩溃陷入 respring 转圈。
+// 挂载点（依据 iOS 16.5 真机视图层级 dump）：
+//   MRUVolumeViewController.view -> MRUVolumeView
+//   MRUVolumeView.primarySlider  -> MRUContinuousSliderView（系统媒体音量滑条）
+//   在其右侧并排插入一条自绘铃声竖向滑条。
+// 音量走 AVSystemController（RingerVolume 类别），静音走 SBRingerControl。
+// 所有私有类/KVC/UI 调用均 @try/@catch 兜底，异常不逃逸到 hook 生命周期。
 
 #import "RingVolumePrivate.h"
 #import "RingVolumeRingerSliderView.h"
@@ -16,6 +17,7 @@
 
 static NSString *const RVRingerCategory = @"RingerVolume";
 static NSString *const RVPrefsSuite = @"com.fan.ring";
+static const CGFloat RVSliderGap = 28.7;
 
 #pragma mark - 模型层（全部私有调用兜底）
 
@@ -32,13 +34,11 @@ static AVSystemController *RVAVSystemController(void) {
 
 static SBRingerControl *RVRingerControl(void) {
     @try {
-        // 路径一：SBRingerControl 直接取共享实例。
         Class rcCls = objc_getClass("SBRingerControl");
         if (rcCls && [rcCls respondsToSelector:@selector(sharedInstance)]) {
             id rc = [rcCls sharedInstance];
             if (rc) return (SBRingerControl *)rc;
         }
-        // 路径二：SBVolumeControl 内部持有 ringerControl（KVC 兜底）。
         Class vcCls = objc_getClass("SBVolumeControl");
         if (!vcCls || ![vcCls respondsToSelector:@selector(sharedInstance)]) return nil;
         id vc = [vcCls sharedInstance];
@@ -70,7 +70,6 @@ static void RVSetRingerVolume(float volume) {
         if (![avsc respondsToSelector:@selector(setVolumeTo:forCategory:)]) return;
         [avsc setVolumeTo:volume forCategory:RVRingerCategory];
     } @catch (...) {
-        // 忽略，不影响主流程。
     }
 }
 
@@ -95,20 +94,17 @@ static void RVToggleMute(void) {
             [rc setRingerMuted:!RVRingerMuted()];
         }
     } @catch (...) {
-        // 忽略。
     }
 }
 
 #pragma mark - 视图查找
 
-static UIView *RVFindSystemSlider(UIView *root) {
+static UIView *RVFindPrimarySlider(UIView *root) {
     if (!root) return nil;
     @try {
-        const char *sysSliderName = "MRUContinuousSliderView";
-        if (strcmp(class_getName(root.class), sysSliderName) == 0) return root;
-        if ([root isKindOfClass:[UISlider class]]) return root;
+        if (strcmp(class_getName(root.class), "MRUContinuousSliderView") == 0) return root;
         for (UIView *sub in root.subviews) {
-            UIView *hit = RVFindSystemSlider(sub);
+            UIView *hit = RVFindPrimarySlider(sub);
             if (hit) return hit;
         }
     } @catch (...) {
@@ -125,44 +121,60 @@ static RingVolumeRingerSliderView *RVAttachedSlider(id vc) {
     return objc_getAssociatedObject(vc, &kRVSliderViewKey);
 }
 
+static MRUContinuousSliderView *RVPrimarySlider(UIView *root) {
+    @try {
+        MRUVolumeView *mv = (MRUVolumeView *)root;
+        if ([mv respondsToSelector:@selector(primarySlider)]) {
+            MRUContinuousSliderView *ps = [mv primarySlider];
+            if (ps) return ps;
+        }
+    } @catch (...) {
+    }
+    return (MRUContinuousSliderView *)RVFindPrimarySlider(root);
+}
+
+static void RVLayoutRingerView(UIView *root, RingVolumeRingerSliderView *rv) {
+    @try {
+        MRUContinuousSliderView *primary = RVPrimarySlider(root);
+        if (!primary) return;
+        CGRect pf = primary.frame;
+        rv.frame = CGRectMake(pf.origin.x + pf.size.width + RVSliderGap,
+                              pf.origin.y, pf.size.width, pf.size.height);
+    } @catch (...) {
+    }
+}
+
 static void RVAttachRingerView(id vc) {
     @try {
         RingVolumeRingerSliderView *existing = RVAttachedSlider(vc);
-        if (existing) return;
+        UIView *root = [(UIViewController *)vc view];
+        if (!root) return;
 
-        UIView *rootView = [(UIViewController *)vc view];
-        if (!rootView) return;
-        UIView *systemSlider = RVFindSystemSlider(rootView);
-        if (!systemSlider) return;
+        if (existing) {
+            RVLayoutRingerView(root, existing);
+            return;
+        }
+        if (!RVPrimarySlider(root)) return;
 
-        RingVolumeRingerSliderView *sliderView = [[RingVolumeRingerSliderView alloc] init];
-        sliderView.translatesAutoresizingMaskIntoConstraints = NO;
+        RingVolumeRingerSliderView *rv = [[RingVolumeRingerSliderView alloc] init];
+        rv.translatesAutoresizingMaskIntoConstraints = YES;
 
-        __weak RingVolumeRingerSliderView *weakView = sliderView;
-        sliderView.onVolumeChange = ^(float value) {
+        __weak RingVolumeRingerSliderView *weakView = rv;
+        rv.onVolumeChange = ^(float value) {
             RVSetRingerVolume(value);
         };
-        sliderView.onToggleMute = ^{
+        rv.onToggleMute = ^{
             RVToggleMute();
             RingVolumeRingerSliderView *view = weakView;
             if (view) [view setRingerVolume:RVRingerVolume() muted:RVRingerMuted()];
         };
 
-        [sliderView setRingerVolume:RVRingerVolume() muted:RVRingerMuted()];
+        [rv setRingerVolume:RVRingerVolume() muted:RVRingerMuted()];
+        [root addSubview:rv];
+        RVLayoutRingerView(root, rv);
 
-        UIView *parent = systemSlider.superview ?: rootView;
-        [parent addSubview:sliderView];
-
-        [NSLayoutConstraint activateConstraints:@[
-            [sliderView.topAnchor constraintEqualToAnchor:systemSlider.bottomAnchor constant:8.0],
-            [sliderView.leadingAnchor constraintEqualToAnchor:systemSlider.leadingAnchor],
-            [sliderView.trailingAnchor constraintEqualToAnchor:systemSlider.trailingAnchor],
-            [sliderView.heightAnchor constraintEqualToConstant:32.0],
-        ]];
-
-        objc_setAssociatedObject(vc, &kRVSliderViewKey, sliderView, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(vc, &kRVSliderViewKey, rv, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     } @catch (...) {
-        // 挂载失败不得影响系统控制中心，直接放弃本次挂载。
     }
 }
 
@@ -182,7 +194,6 @@ static void rv_viewDidLayoutSubviews(id self, SEL _cmd) {
     if (rv_orig_viewDidLayoutSubviews) {
         ((void (*)(id, SEL))rv_orig_viewDidLayoutSubviews)(self, _cmd);
     }
-    // viewDidLoad 时系统滑条视图可能尚未建好，这里补一次挂载；已挂载则跳过。
     RVAttachRingerView(self);
 }
 
@@ -193,7 +204,6 @@ static void RVSwizzleInstance(Class cls, SEL sel, IMP newImp, IMP *origOut) {
         if (origOut) *origOut = method_getImplementation(m);
         method_setImplementation(m, newImp);
     } @catch (...) {
-        // 不替换即保持原实现。
     }
 }
 
@@ -207,17 +217,15 @@ __attribute__((constructor)) static void RVInstall(void) {
                               (IMP)rv_viewDidLayoutSubviews, &rv_orig_viewDidLayoutSubviews);
         }
     } @catch (...) {
-        // 安装失败保持系统原样。
     }
 
     dispatch_async(dispatch_get_main_queue(), ^{
         @try {
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.0.1" forKey:@"version"];
+            [marker setObject:@"1.1.0" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
-            // 忽略。
         }
     });
 }

@@ -1,5 +1,9 @@
 // RingVolumePrivate.h —— 仅声明用到的系统私有接口，编译期不依赖私有头文件。
-// 运行时按类名解析；类/选择器缺失时调用方需用 respondsToSelector 兜底。
+// 运行时按类名解析；类/选择器缺失时调用方用 respondsToSelector + @try 兜底。
+// 接口依据 iOS 16.5 真机视图层级 dump：
+//   MRUVolumeViewController.view -> MRUVolumeView
+//   MRUVolumeView.primarySlider / secondarySlider -> MRUContinuousSliderView
+//   MRUContinuousSliderView -> CCUIContinuousSliderView -> CCUIBaseSliderView
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -13,7 +17,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)setVolumeTo:(float)volume forCategory:(NSString *)category;
 @end
 
-// SpringBoard 音量控制持有者，内部持有 SBRingerControl。
+// SpringBoard 音量控制持有者，内部持有 SBRingerControl（ivar _ringerControl）。
 @interface SBVolumeControl : NSObject
 + (instancetype)sharedInstance;
 @end
@@ -22,14 +26,29 @@ NS_ASSUME_NONNULL_BEGIN
 @interface SBRingerControl : NSObject
 + (instancetype)sharedInstance;
 @property (nonatomic, readonly) BOOL ringerMuted;
-@property (nonatomic, assign) float volume;
 - (BOOL)isRingerMuted;
 - (void)toggleRingerMute;
 - (void)setRingerMuted:(BOOL)muted;
-- (void)activateRingerHUDFromMuteSwitch:(int)source;
 @end
 
-// MediaControls 音量模块（16.5 内部类，按名解析）。
+// 滑条基类：value 为 0..1，glyphImage 为中心图标。
+@interface CCUIBaseSliderView : UIControl
+@property (nonatomic, assign) float value;
+@property (nonatomic, strong) UIImage *glyphImage;
+@property (nonatomic, assign) BOOL glyphVisible;
+@end
+
+@interface MRUContinuousSliderView : CCUIBaseSliderView
+@end
+
+// 控制中心音量模块的内容视图。
+@interface MRUVolumeView : UIView
+@property (nonatomic, readonly) MRUContinuousSliderView *primarySlider;
+@property (nonatomic, readonly) MRUContinuousSliderView *secondarySlider;
+@property (nonatomic, assign) BOOL showSecondarySlider;
+@end
+
+// MediaControls 音量模块控制器（16.5 内部类，按名解析）。
 @interface MRUVolumeViewController : UIViewController
 @end
 
