@@ -1,24 +1,23 @@
-// RingVolume —— 控制中心音量模块复用系统第二条滑条（secondary）作为铃声槽。
+// RingVolume —— 控制中心音量模块追加铃声音量竖向滑条与静音切换
 // 目标进程：com.apple.springboard
 //
 // 纯 libobjc 原生运行时，不链接 CydiaSubstrate / Logos，rootless / roothide 均可加载。
 //
-// 复用方案（依据 iOS 16.5 真机 dump，RVDiagnostic2.txt 1.4.5）：
+// 挂载依据（iOS 16.5 真机 dump，RVDiagnostic2.txt）：
 //   MRUVolumeViewController.view -> MRUVolumeView
-//   MRUVolumeView.primarySlider   -> 媒体音量滑条（保持系统原生布局，不做任何 frame/约束改写）
-//   MRUVolumeView.secondarySlider -> 复用为铃声音量滑条：
-//       * 门控 MRUVolumeView.showSecondarySlider 保持打开；
-//       * 拖动走 secondarySliderValueDidChange:，重定向写入 Ringtone 类别；
-//       * 铃声百分比/填充随 value 由系统滑条自身更新；铃铛/斜杠图标挂到滑条 glyph 出口。
-//   亮度模块是独立的 CCUIDisplayModuleViewController，不在本插件范围内。
+//   MRUVolumeView.primarySlider   -> MRUContinuousSliderView（可见的媒体音量滑条）
+// 展开态：媒体卡 + 铃声卡并排；紧凑态（收起的控制中心）只保留系统媒体条，铃声卡隐藏。
+// 亮度模块是独立的 CCUIDisplayModuleViewController，不在本插件范围内。
 //
 // 加固要点：
-//   1. 只认 MRUVolumeViewController / MRUVolumeView，其它 VC 一律跳过。
+//   1. 只认 MRUVolumeViewController / MRUVolumeView，其它 VC 一律跳过（避免挂到祖先容器）。
 //   2. 安全 swizzle：生命周期方法若由基类继承，先在目标类上 class_addMethod，
-//      不改 UIViewController 基类方法实现（防止 hook 泄漏到所有控制器）。
-//   3. 所有私有类 / KVC / UI 调用 @try/@catch 兜底，异常不逃逸进 hook 生命周期。
+//      不改动 UIViewController 基类方法实现（防止 hook 泄漏到所有控制器）。
+//   3. 去重以视图自身为准：root.subviews 内已有本类实例就复用，不再新增。
+//   4. 所有私有类 / KVC / UI 调用 @try/@catch 兜底，异常不逃逸进 hook 生命周期。
 
 #import "RingVolumePrivate.h"
+#import "RingVolumeRingerSliderView.h"
 #import <objc/runtime.h>
 
 #pragma mark - 常量
@@ -27,17 +26,81 @@ static NSString *const RVRingerCategory = @"Ringtone";
 static NSString *const RVPrefsSuite = @"com.fan.ring";
 // 经 SBRingerControl / SBVolumeControl 初始化钩子捕获的铃声控制实例（弱引用）。
 static __weak SBRingerControl *RVCapturedRinger = nil;
-// 最近一次挂载的系统第二条滑条与其内容根视图，供背景布局回调再次重排。
-static __weak MRUContinuousSliderView *RVLastSec = nil;
+// 最近一次挂载的铃声滑条与其内容视图，供背景布局回调再次重排头部。
+static __weak RingVolumeRingerSliderView *RVLastRv = nil;
 static __weak UIView *RVLastRoot = nil;
-static __weak id RVLastVC = nil;
-// 程序化写 value 时屏蔽自身拖动回调，避免回环写音量。
-static BOOL RVSuppressingValue = NO;
+static const CGFloat RVExpandedGap = 20.0;
 
 static MRUContinuousSliderView *RVSecondarySlider(UIView *root);
+static MRUContinuousSliderView *RVPrimarySlider(UIView *root);
 static void RVInstallRingerHooks(void);
-static void RVApplySecState(id sec);
-static void RVReapply(void);
+static void RVSetFrameSnap(UIView *v, CGRect f);
+
+// 读取系统滑条圆角（continuousSliderCornerRadius），缺失返回 0。
+static CGFloat RVSliderCornerRadius(id slider) {
+    @try {
+        if (slider && [slider respondsToSelector:@selector(continuousSliderCornerRadius)]) {
+            NSNumber *r = [slider valueForKey:@"continuousSliderCornerRadius"];
+            if (r) return r.doubleValue;
+        }
+    } @catch (...) {
+    }
+    return 0.0;
+}
+
+static BOOL RVIsExpanded(UIView *root) {
+    @try {
+        if ([root respondsToSelector:@selector(isExpanded)]) {
+            return [[root valueForKey:@"isExpanded"] boolValue];
+        }
+    } @catch (...) {
+    }
+    return root.bounds.size.width > 100.0;
+}
+
+static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
+    @try {
+        MRUContinuousSliderView *sec = RVSecondarySlider(root);
+        MRUContinuousSliderView *pri = RVPrimarySlider(root);
+
+        // 圆角对齐系统卡片。
+        CGFloat radius = RVSliderCornerRadius(pri);
+        if (radius <= 0.0) radius = RVSliderCornerRadius(sec);
+        rv.cornerRadius = radius;
+
+        BOOL expanded = RVIsExpanded(root) && pri;
+        if (!expanded) {
+            // 紧凑态（收起的控制中心）：铃声卡不显示，避免第二条卡片被挤到屏幕边缘露出一截。
+            rv.hidden = YES;
+            if (sec) sec.hidden = YES;
+            return;
+        }
+        rv.hidden = NO;
+
+        // 展开态：媒体卡定位到左槽，铃声卡占相邻右槽；按媒体卡原生帧几何推算。
+        CGFloat rootW = root.bounds.size.width;
+        CGFloat cardW = pri.frame.size.width;
+        CGFloat cardH = pri.frame.size.height;
+        CGFloat cardY = pri.frame.origin.y;
+        CGFloat gap = RVExpandedGap;
+        CGFloat leftInset = MAX(0.0, (rootW - 2.0 * cardW - gap) / 2.0);
+
+        CGRect priTarget = CGRectMake(leftInset, cardY, cardW, cardH);
+        if (!CGRectEqualToRect(pri.frame, priTarget)) pri.frame = priTarget;
+
+        // 隐藏系统自带的第二条滑条，避免与铃声卡片重叠显示。
+        if (sec) sec.hidden = YES;
+        CGRect target = CGRectMake(leftInset + cardW + gap, cardY, cardW, cardH);
+
+        // 仅在槽位变化时重写 frame，避免拖动时每帧与系统布局打架造成晃动。
+        rv.translatesAutoresizingMaskIntoConstraints = YES;
+        if (!CGRectEqualToRect(rv.frame, target)) {
+            [NSLayoutConstraint deactivateConstraints:rv.constraints];
+            RVSetFrameSnap(rv, target);
+        }
+    } @catch (...) {
+    }
+}
 
 #pragma mark - 模型层（全部私有调用兜底）
 
@@ -159,7 +222,7 @@ static BOOL RVRingerMuted(void) {
         if ([rc respondsToSelector:@selector(isRingerMuted)]) return [rc isRingerMuted];
         if ([rc respondsToSelector:@selector(isMuted)]) return [rc isMuted];
         if ([rc respondsToSelector:@selector(ringerMuted)]) return [rc ringerMuted];
-        // KVC 兜底：属性 getter 未命中时回退到下划线 ivar。
+        // KVC 兜底：属性 getter 未命中时回退到下划线 ivar（参考实现 ivar 为 _isMuted）。
         NSArray<NSString *> *keys = @[@"isMuted", @"_isMuted", @"isRingerMuted", @"_isRingerMuted", @"ringerMuted", @"_ringerMuted"];
         for (NSString *k in keys) {
             @try {
@@ -206,18 +269,26 @@ static void RVSetMuted(BOOL muted) {
     }
 }
 
-#pragma mark - 视图查找
+// 静音/音量写入后，按当前控制态刷新铃声卡片显示。
+static void RVRefreshRinger(RingVolumeRingerSliderView *view) {
+    if (view) [view setRingerVolume:RVRingerVolume() muted:RVRingerMuted()];
+}
 
-static BOOL RVIsExpanded(UIView *root) {
+#pragma mark - 挂载与布局
+
+static RingVolumeRingerSliderView *RVExistingRinger(UIView *root) {
     @try {
-        if ([root respondsToSelector:@selector(isExpanded)]) {
-            return [[root valueForKey:@"isExpanded"] boolValue];
+        for (UIView *v in root.subviews) {
+            if ([v isKindOfClass:[RingVolumeRingerSliderView class]]) {
+                return (RingVolumeRingerSliderView *)v;
+            }
         }
     } @catch (...) {
     }
-    return root.bounds.size.width > 100.0;
+    return nil;
 }
 
+// 取系统预留的第二条滑条 secondary；缺失/零尺寸时取媒体条 primary。
 static MRUContinuousSliderView *RVSecondarySlider(UIView *root) {
     @try {
         MRUVolumeView *mv = (MRUVolumeView *)root;
@@ -230,124 +301,238 @@ static MRUContinuousSliderView *RVSecondarySlider(UIView *root) {
     return nil;
 }
 
-#pragma mark - 复用第二条滑条
-
-// 把系统第二条滑条刷成铃声槽：只回填铃声音量，外观（图标/填充/标签）全部交给原生滑条，
-// 不注入自定义 glyph 或材质，观察系统/其它插件是否补原生图标。
-static void RVApplySecState(id sec) {
+static MRUContinuousSliderView *RVPrimarySlider(UIView *root) {
     @try {
-        if (!sec) return;
-        float vol = RVRingerVolume();
-        RVSuppressingValue = YES;
-        [(CCUIBaseSliderView *)sec setValue:vol];
-        RVSuppressingValue = NO;
-    } @catch (...) {
-    }
-}
-
-// 短按第二条滑条切换静音（与系统拖动识别并行，不取消触点）。
-static const void *RVTapKey = &RVTapKey;
-
-@interface RVSecForwarder : NSObject
-+ (instancetype)shared;
-- (void)rv_secTap:(UITapGestureRecognizer *)tap;
-@end
-
-@implementation RVSecForwarder
-+ (instancetype)shared {
-    static RVSecForwarder *f = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ f = [[RVSecForwarder alloc] init]; });
-    return f;
-}
-- (void)rv_secTap:(UITapGestureRecognizer *)tap {
-    @try {
-        RVToggleMute();
-        RVApplySecState(tap.view);
-    } @catch (...) {
-    }
-}
-@end
-
-static void RVAddTapOnce(id sec) {
-    @try {
-        if (objc_getAssociatedObject(sec, RVTapKey)) return;
-        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
-            initWithTarget:[RVSecForwarder shared] action:@selector(rv_secTap:)];
-        tap.cancelsTouchesInView = NO;
-        [sec addGestureRecognizer:tap];
-        objc_setAssociatedObject(sec, RVTapKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    } @catch (...) {
-    }
-}
-
-// 放开第二条滑条交互：控制器层 + 视图层交互开关都置位，并显式启用拖动手势。
-// 系统在控制器与视图各有一份 secondaryInteractionEnabled，只改视图层会被
-// 控制器的 gestureRecognizer:shouldReceiveTouch: 挡掉触点。
-static void RVEnableInteraction(id vc, UIView *root, id sec) {
-    @try {
-        if (vc && [vc respondsToSelector:@selector(setSecondaryInteractionEnabled:)]) {
-            [(MRUVolumeViewController *)vc setSecondaryInteractionEnabled:YES];
-        }
-        if ([root respondsToSelector:@selector(setSecondaryInteractionEnabled:)]) {
-            [(MRUVolumeView *)root setSecondaryInteractionEnabled:YES];
-        }
-        for (UIGestureRecognizer *g in [(UIView *)sec gestureRecognizers]) {
-            if ([g isKindOfClass:[UIPanGestureRecognizer class]]) g.enabled = YES;
+        MRUVolumeView *mv = (MRUVolumeView *)root;
+        if ([mv respondsToSelector:@selector(primarySlider)]) {
+            id pri = [mv primarySlider];
+            if (pri) return (MRUContinuousSliderView *)pri;
         }
     } @catch (...) {
     }
+    return nil;
 }
 
-// 挂载/刷新：展开态把第二条滑条释放为铃声槽；紧凑态交还系统隐藏。
-static void RVRefreshAttach(id vc) {
+// 找到外层 overlay 容器（宽 430 的祖先，不含 root 与同帧的 ContentContainerView）。
+static UIView *RVOverlayAncestor(UIView *root) {
     @try {
+        UIView *v = root.superview;
+        for (int i = 0; i < 5 && v; i++) {
+            if (v.bounds.size.width >= 400.0) return v;
+            v = v.superview;
+        }
+    } @catch (...) {
+    }
+    return nil;
+}
+
+// 递归查找首个类名匹配的视图。
+static UIView *RVFindView(UIView *view, NSString *cls) {
+    if (!view || !cls) return nil;
+    @try {
+        if ([NSStringFromClass(view.class) isEqualToString:cls]) return view;
+        for (UIView *s in view.subviews) {
+            UIView *hit = RVFindView(s, cls);
+            if (hit) return hit;
+        }
+    } @catch (...) {
+    }
+    return nil;
+}
+
+// 收集类名匹配的直接子视图（按 x 排序）。
+static NSArray<UIView *> *RVCollectDirect(UIView *parent, NSString *cls) {
+    NSMutableArray<UIView *> *a = [NSMutableArray array];
+    if (!parent) return a;
+    @try {
+        for (UIView *s in parent.subviews) {
+            if ([NSStringFromClass(s.class) isEqualToString:cls]) [a addObject:s];
+        }
+        [a sortUsingComparator:^NSComparisonResult(UIView *x, UIView *y) {
+            return x.frame.origin.x < y.frame.origin.x ? NSOrderedAscending : NSOrderedDescending;
+        }];
+    } @catch (...) {
+    }
+    return a;
+}
+
+// 在子树内找一个文本非空的标签（用于识别真正的喇叭 asset，空路由占位标签高度为 0）。
+static BOOL RVHasNonEmptyLabel(UIView *view) {
+    @try {
+        NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:view];
+        while (stack.count > 0) {
+            UIView *v = [stack lastObject]; [stack removeLastObject];
+            if ([v isKindOfClass:[UILabel class]]) {
+                UILabel *lb = (UILabel *)v;
+                if (lb.text.length > 0) return YES;
+            }
+            for (UIView *s in v.subviews) [stack addObject:s];
+        }
+    } @catch (...) {
+    }
+    return NO;
+}
+
+// 识别真正的喇叭 asset：优先子树带非空标签者，兜底最左一个。
+static UIView *RVSpeakerAsset(UIView *bg) {
+    NSArray<UIView *> *assets = RVCollectDirect(bg, @"MRUOutputDeviceAssetView");
+    if (assets.count <= 1) return assets.firstObject;
+    for (UIView *a in assets) {
+        if (RVHasNonEmptyLabel(a)) return a;
+    }
+    return assets.firstObject;
+}
+
+// 解除视图在自身及整条祖先链上的 Auto Layout 约束，改由 frame 定位，避免系统布局回弹。
+// 系统约束可能装在非父视图的祖先上，逐级向上遍历引用该视图的约束；解绑一次即可，
+// 后续布局由 frame 写入接管，无需每帧重复遍历约束。
+static const void *RVDetachedLayoutKey = &RVDetachedLayoutKey;
+
+static void RVDetachFromLayout(UIView *v) {
+    @try {
+        if (objc_getAssociatedObject(v, RVDetachedLayoutKey)) return;
+        UIView *ancestor = v;
+        while (ancestor) {
+            NSMutableArray *kill = [NSMutableArray array];
+            for (NSLayoutConstraint *c in ancestor.constraints) {
+                if (c.firstItem == (id)v || c.secondItem == (id)v) [kill addObject:c];
+            }
+            if (kill.count > 0) [NSLayoutConstraint deactivateConstraints:kill];
+            ancestor = ancestor.superview;
+        }
+        v.translatesAutoresizingMaskIntoConstraints = YES;
+        objc_setAssociatedObject(v, RVDetachedLayoutKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } @catch (...) {
+    }
+}
+
+// 直接写 frame 并禁用隐式/展开动画：布局回调常处于系统展开动画块内，
+// 普通 frame 赋值会被上下文动画带动，导致图标从中间滑到左/右槽位。
+// 不解除任何系统约束，仅去掉本次位置变化的隐式动画与已排队动画。
+static void RVSetFrameSnap(UIView *v, CGRect f) {
+    @try {
+        if (!v) return;
+        [v.layer removeAllAnimations];
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        v.frame = f;
+        [CATransaction commit];
+    } @catch (...) {
+    }
+}
+
+// 展开态：铃铛挂到外层 overlay 右卡上方，与系统喇叭同一行。
+// 真喇叭按非空标签识别并居中到左卡上方；不隐藏空路由占位，避免图标消失。
+static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
+    @try {
+        if (!rv.glyphView) return;
+
+        // 紧凑态：铃铛收回卡片内。
+        if (!RVIsExpanded(root)) {
+            if (rv.glyphView.superview != rv) [rv addSubview:rv.glyphView];
+            return;
+        }
+
+        UIView *overlay = RVOverlayAncestor(root);
+        if (!overlay) return;
+
+        MRUContinuousSliderView *pri = RVPrimarySlider(root);
+        if (!pri) return;
+
+        CGRect rightRect = [rv convertRect:rv.bounds toView:overlay];
+        CGFloat rightCenterX = CGRectGetMidX(rightRect);
+
+        // 左卡（媒体）中心 X：按最终双槽几何直接算，不采用 pri 当前可能仍是系统居中的帧。
+        CGFloat rootW = root.bounds.size.width;
+        CGFloat cardW = pri.frame.size.width;
+        CGFloat leftInset = MAX(0.0, (rootW - 2.0 * cardW - RVExpandedGap) / 2.0);
+        CGRect priRel = CGRectMake(leftInset, pri.frame.origin.y, cardW, pri.frame.size.height);
+        CGRect priAbs = [root convertRect:priRel toView:overlay];
+        CGFloat leftCenterX = CGRectGetMidX(priAbs);
+
+        // 取系统喇叭行的垂直中心作为铃铛对齐参考。
+        CGFloat iconCenterY = 165.0;
+        UIView *bg = RVFindView(overlay, @"MRUVolumeBackgroundView");
+        UIView *speaker = RVSpeakerAsset(bg);
+        if (speaker) {
+            CGRect spAbs = [speaker convertRect:speaker.bounds toView:overlay];
+            iconCenterY = CGRectGetMidY(spAbs);
+
+            // 解除真喇叭的系统约束、交由 frame 定位；不隐藏任何空路由。
+            RVDetachFromLayout(speaker);
+            CGPoint target = [overlay convertPoint:CGPointMake(leftCenterX, 0) toView:bg];
+            CGRect sf = speaker.frame;
+            sf.origin.x = target.x - sf.size.width / 2.0;
+            RVSetFrameSnap(speaker, sf);
+        }
+
+        // 铃铛挂到外层 overlay，右卡上方，与喇叭同一行。
+        if (rv.glyphView.superview != overlay) {
+            [overlay addSubview:rv.glyphView];
+        }
+        RVSetFrameSnap(rv.glyphView, CGRectMake(rightCenterX - 18.0, iconCenterY - 18.0, 36.0, 36.0));
+    } @catch (...) {
+    }
+}
+
+static void RVAttachRingerView(id vc) {
+    @try {
+        // 门禁：只处理音量模块自身的控制器与内容视图。
         if (![NSStringFromClass([vc class]) isEqualToString:@"MRUVolumeViewController"]) return;
+        // 模块出现时再补装静音控制钩子（构造函数阶段类可能尚未 realized）。
         RVInstallRingerHooks();
 
         UIView *root = [(UIViewController *)vc view];
-        if (!root || ![NSStringFromClass(root.class) isEqualToString:@"MRUVolumeView"]) return;
+        if (!root) return;
+        if (![NSStringFromClass(root.class) isEqualToString:@"MRUVolumeView"]) return;
 
+        MRUContinuousSliderView *pri = RVPrimarySlider(root);
         MRUContinuousSliderView *sec = RVSecondarySlider(root);
-        if (!sec) return;
+        RingVolumeRingerSliderView *rv = RVExistingRinger(root);
+        if (!rv) {
+            if (!pri && !sec) return;
+
+            rv = [[RingVolumeRingerSliderView alloc] init];
+
+            __weak RingVolumeRingerSliderView *weakView = rv;
+            rv.onVolumeChange = ^(float value) { RVSetRingerVolume(value); };
+            rv.onToggleMute = ^{
+                RVToggleMute();
+                RVRefreshRinger(weakView);
+            };
+            rv.onMuteChange = ^(BOOL muted) {
+                RVSetMuted(muted);
+                RVRefreshRinger(weakView);
+            };
+
+            root.clipsToBounds = NO;
+            [root addSubview:rv];
+        }
+
+        RVLastRv = rv;
         RVLastRoot = root;
-        RVLastSec = sec;
-        RVLastVC = vc;
 
-        if (!RVIsExpanded(root)) {
-            sec.hidden = YES;
-            return;
-        }
+        // 本次布局内复用同一组音量/静音读取结果，避免每趟重复解析控制实例与 getter。
+        BOOL muted = RVRingerMuted();
+        float volume = RVRingerVolume();
 
-        // 保持系统“显示第二条滑条”的门控打开，并在控制器/视图两层都允许交互。
-        if ([root respondsToSelector:@selector(setShowSecondarySlider:)]) {
-            [(MRUVolumeView *)root setShowSecondarySlider:YES];
-        }
-        RVEnableInteraction(vc, root, sec);
-        sec.hidden = NO;
-        sec.userInteractionEnabled = YES;
-        RVAddTapOnce(sec);
-        RVApplySecState(sec);
-    } @catch (...) {
-    }
-}
+        RVLayoutRinger(root, rv);
+        RVLayoutHeader(root, rv);
+        [rv setRingerVolume:volume muted:muted];
 
-// 背景/控制器布局完成后再次守住门控、隐藏态与铃声取值。
-static void RVReapply(void) {
-    @try {
-        UIView *root = RVLastRoot;
-        MRUContinuousSliderView *sec = RVLastSec;
-        if (!root || !sec) return;
-        if (!RVIsExpanded(root)) {
-            sec.hidden = YES;
-            return;
-        }
-        if ([root respondsToSelector:@selector(setShowSecondarySlider:)]) {
-            [(MRUVolumeView *)root setShowSecondarySlider:YES];
-        }
-        RVEnableInteraction(RVLastVC, root, sec);
-        sec.hidden = NO;
-        RVApplySecState(sec);
+        // 首帧异步再排一次头部：背景视图/喇叭可能在本次布局后才完成约束定位。
+        dispatch_async(dispatch_get_main_queue(), ^{
+            @try {
+                RingVolumeRingerSliderView *r2 = RVLastRv;
+                UIView *rt2 = RVLastRoot;
+                if (r2 && rt2) {
+                    RVLayoutRinger(rt2, r2);
+                    RVLayoutHeader(rt2, r2);
+                    [r2 setRingerVolume:RVRingerVolume() muted:RVRingerMuted()];
+                }
+            } @catch (...) {
+            }
+        });
     } @catch (...) {
     }
 }
@@ -356,45 +541,37 @@ static void RVReapply(void) {
 
 static IMP rv_orig_viewDidLoad = NULL;
 static IMP rv_orig_viewDidLayoutSubviews = NULL;
-static IMP rv_orig_secChanged = NULL;
 static IMP rv_orig_bgViewDidLayout = NULL;
 static IMP rv_orig_bgViewLayout = NULL;
 
 static void rv_viewDidLoad(id self, SEL _cmd) {
     if (rv_orig_viewDidLoad) ((void (*)(id, SEL))rv_orig_viewDidLoad)(self, _cmd);
-    RVRefreshAttach(self);
+    RVAttachRingerView(self);
 }
 
 static void rv_viewDidLayoutSubviews(id self, SEL _cmd) {
     if (rv_orig_viewDidLayoutSubviews) ((void (*)(id, SEL))rv_orig_viewDidLayoutSubviews)(self, _cmd);
-    RVRefreshAttach(self);
+    RVAttachRingerView(self);
 }
 
-// 第二条滑条拖动：重定向写入 Ringtone 类别，不再走系统原有的第二条路由写入。
-static void rv_secChanged(id self, SEL _cmd, id sender) {
-    if (RVSuppressingValue) return;
+// 背景视图/控制器自身布局完成后，再次把喇叭压回左卡上方（系统在此之后才定位完）。
+static void rv_bg_reapplyHeader(void) {
     @try {
-        float v = [(CCUIBaseSliderView *)sender value];
-        RVSetRingerVolume(v);
-        BOOL wantMuted = v <= 0.001;
-        if (wantMuted != RVRingerMuted()) RVSetMuted(wantMuted);
-        RVApplySecState(sender);
+        RingVolumeRingerSliderView *rv = RVLastRv;
+        UIView *root = RVLastRoot;
+        if (rv && root) RVLayoutHeader(root, rv);
     } @catch (...) {
     }
 }
 
-static void rv_bg_reapply(void) {
-    RVReapply();
-}
-
 static void rv_bg_viewDidLayoutSubviews(id self, SEL _cmd) {
     if (rv_orig_bgViewDidLayout) ((void (*)(id, SEL))rv_orig_bgViewDidLayout)(self, _cmd);
-    rv_bg_reapply();
+    rv_bg_reapplyHeader();
 }
 
 static void rv_bg_view_layoutSubviews(id self, SEL _cmd) {
     if (rv_orig_bgViewLayout) ((void (*)(id, SEL))rv_orig_bgViewLayout)(self, _cmd);
-    rv_bg_reapply();
+    rv_bg_reapplyHeader();
 }
 
 // 安全 swizzle：class_addMethod 成功说明目标类原本没有自己实现（继承自基类），
@@ -484,9 +661,6 @@ __attribute__((constructor)) static void RVInstall(void) {
                       (IMP)rv_viewDidLoad, &rv_orig_viewDidLoad);
             RVSwizzle(volumeVC, @selector(viewDidLayoutSubviews),
                       (IMP)rv_viewDidLayoutSubviews, &rv_orig_viewDidLayoutSubviews);
-            // 第二条滑条拖动重定向到铃声类别。
-            RVSwizzle(volumeVC, @selector(secondarySliderValueDidChange:),
-                      (IMP)rv_secChanged, &rv_orig_secChanged);
         }
         Class bgVC = objc_getClass("MRUVolumeBackgroundViewController");
         if (bgVC) {
@@ -518,7 +692,7 @@ __attribute__((constructor)) static void RVInstall(void) {
             }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.1.0" forKey:@"version"];
+            [marker setObject:@"1.2.0" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }

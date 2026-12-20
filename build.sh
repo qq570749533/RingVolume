@@ -22,7 +22,7 @@ xcrun --sdk iphoneos clang \
   -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore \
   -install_name "@loader_path/.jbroot/Library/MobileSubstrate/DynamicLibraries/RingVolume.dylib" \
   -o build/RingVolume.dylib \
-  RingVolume.m
+  RingVolume.m RingVolumeRingerSliderView.m
 
 strip -x build/RingVolume.dylib
 ldid -S build/RingVolume.dylib
