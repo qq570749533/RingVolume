@@ -295,7 +295,7 @@ __attribute__((constructor)) static void RVInstall(void) {
         @try {
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.3.2" forKey:@"version"];
+            [marker setObject:@"1.3.3" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }

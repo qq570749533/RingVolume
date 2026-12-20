@@ -25,6 +25,8 @@
     _trackView = [[UIView alloc] init];
     _trackView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
     _trackView.clipsToBounds = YES;
+    _trackView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.22].CGColor;
+    _trackView.layer.borderWidth = 1.0;
     [self addSubview:_trackView];
 
     _fillView = [[UIView alloc] init];
