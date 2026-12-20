@@ -3,7 +3,7 @@
 //
 // 纯 libobjc 原生运行时，不链接 CydiaSubstrate / Logos，rootless / roothide 均可加载。
 //
-// 挂载依据（iOS 16.5 真机 dump，RVDiagnostic2.txt）：
+// 挂载依据（iOS 16.5 真机视图层级）：
 //   MRUVolumeViewController.view -> MRUVolumeView
 //   MRUVolumeView.primarySlider   -> MRUContinuousSliderView（可见的媒体音量滑条）
 // 展开态：媒体卡 + 铃声卡并排；紧凑态（收起的控制中心）只保留系统媒体条，铃声卡隐藏。
@@ -85,8 +85,8 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
         CGFloat cardH = pri.frame.size.height;
         CGFloat cardY = pri.frame.origin.y;
 
-        // 系统单卡模型会把媒体卡居中到 x=103（真机日志实证），与右槽铃声卡重叠。
-        // 展开态直接把媒体卡写回左槽 x=0（真机左槽 (0,0,150,400)）；不解绑约束、
+        // 系统单卡模型下媒体卡会居中到 x=103，与右槽铃声卡重叠。
+        // 展开态把媒体卡写回左槽 x=0（真机左槽 (0,0,150,400)）；不解绑约束、
         // 不碰门控，紧凑态不改动 pri，收起态由系统自行恢复。
         CGRect priTarget = CGRectMake(0.0, cardY, cardW, cardH);
         if (!CGRectEqualToRect(pri.frame, priTarget)) {
@@ -303,7 +303,7 @@ static RingVolumeRingerSliderView *RVExistingRinger(UIView *root) {
     return nil;
 }
 
-// 取系统预留的第二条滑条 secondary；缺失/零尺寸时取媒体条 primary。
+// 取系统预留的第二条滑条 secondary；缺失时返回 nil，由调用方兜底。
 static MRUContinuousSliderView *RVSecondarySlider(UIView *root) {
     @try {
         MRUVolumeView *mv = (MRUVolumeView *)root;
@@ -402,7 +402,7 @@ static UIView *RVSpeakerAsset(UIView *bg) {
 // 系统约束可能装在非父视图的祖先上，逐级向上遍历引用该视图的约束；解绑一次即可，
 // 后续布局由 frame 写入接管，无需每帧重复遍历约束。
 static const void *RVDetachedLayoutKey = &RVDetachedLayoutKey;
-// 喇叭被临时挂到 overlay 前的系统原父级，收起时归还。
+// 喇叭挂到 overlay 前的系统原父级，收起时归还。
 static const void *RVOrigSuperKey = &RVOrigSuperKey;
 
 static void RVDetachFromLayout(UIView *v) {
@@ -713,7 +713,7 @@ __attribute__((constructor)) static void RVInstall(void) {
             }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.2.6" forKey:@"version"];
+            [marker setObject:@"1.0" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }

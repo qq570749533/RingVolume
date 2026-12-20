@@ -3,8 +3,6 @@
 在控制中心系统音量模块里追加一条铃声音量滑条 + 铃铛静音切换，注入
 `com.apple.springboard`。面向 Dopamine 等 rootless 越狱，arm64e 单切片。
 
-> 首版为系统模块嫁接（graft）实现，滑条位置/外观需在真机上按反馈迭代。
-
 ## 行为
 
 - 挂载到 `MRUVolumeViewController` 的音量视图，展开态在媒体卡右侧并排追加铃声卡。
@@ -12,7 +10,8 @@
 - 铃声静音经初始化钩子捕获 `SBRingerControl`（兜底 `SBControlCenterRingerSwitchController` /
   `SBSoundController` / `SBVolumeControl` 一层对象 ivar 解析）；点按铃铛切换静音，
   滑条拖到 0% 联动静音、离开 0% 恢复，铃铛在 `bell.fill` / `bell.slash.fill` 间切换。
-- 头部喇叭按非空标签识别真喇叭，解绑系统约束后居中到媒体卡上方；铃铛挂到铃声卡上方同行。
+- 头部喇叭按非空标签识别真喇叭，挂到外层 overlay 脱离补位动画后钉在媒体卡上方；
+  铃铛挂铃声卡上方同行。
 
 ## 打包方式
 

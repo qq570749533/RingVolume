@@ -1,8 +1,8 @@
 Package: com.fan.ring
 Name: 铃声音量
-Version: 1.2.6
+Version: 1.0
 Architecture: iphoneos-arm64e
-Description: 控制中心音量模块追加自建铃声滑条，自有触摸追踪；展开态媒体卡写回左槽、铃声卡对齐右槽，喇叭挂 overlay 脱离补位动画；系统 fill 材质、铃铛、百分比、描边
+Description: 控制中心音量长按增加铃声模块、参数百分比、震动
 Maintainer: qq570749533
 Author: qq570749533
 Section: Tweaks
