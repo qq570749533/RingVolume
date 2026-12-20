@@ -22,13 +22,13 @@
     self.clipsToBounds = YES;
 
     _trackView = [[UIView alloc] init];
-    _trackView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.18];
+    _trackView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
     _trackView.layer.cornerRadius = 18.0;
     _trackView.clipsToBounds = YES;
     [self addSubview:_trackView];
 
     _fillView = [[UIView alloc] init];
-    _fillView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.55];
+    _fillView.backgroundColor = [UIColor whiteColor];
     _fillView.layer.cornerRadius = 18.0;
     [_trackView addSubview:_fillView];
 
@@ -38,7 +38,7 @@
     [self addSubview:_glyphView];
 
     _percentLabel = [[UILabel alloc] init];
-    _percentLabel.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightMedium];
+    _percentLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightBold];
     _percentLabel.textColor = [UIColor whiteColor];
     _percentLabel.textAlignment = NSTextAlignmentCenter;
     [self addSubview:_percentLabel];
@@ -66,9 +66,9 @@
     CGFloat fillH = h * MAX(0.0, MIN(1.0, self.ringerValue));
     _fillView.frame = CGRectMake(0.0, h - fillH, b.size.width, fillH);
 
-    _glyphView.frame = CGRectMake((b.size.width - 30.0) / 2.0,
-                                  (h - 30.0) / 2.0, 30.0, 30.0);
-    _percentLabel.frame = CGRectMake(0.0, h - 30.0, b.size.width, 18.0);
+    // 图标置顶，百分比标签居中，与系统媒体滑条对齐。
+    _glyphView.frame = CGRectMake((b.size.width - 34.0) / 2.0, 24.0, 34.0, 34.0);
+    _percentLabel.frame = CGRectMake(0.0, (h - 18.0) / 2.0, b.size.width, 18.0);
 }
 
 #pragma mark - 手势
