@@ -77,19 +77,22 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
         }
         rv.hidden = NO;
 
-        // 展开态：两条等宽卡片在容器内居中并排，媒体条左移到左槽、铃声条占右槽。
-        CGFloat rootW = root.bounds.size.width;
-        CGFloat cardW = pri.frame.size.width;
-        CGFloat cardH = pri.frame.size.height;
-        CGFloat cardY = pri.frame.origin.y;
-        CGFloat gap = RVExpandedGap;
-        CGFloat leftInset = MAX(0.0, (rootW - 2.0 * cardW - gap) / 2.0);
-
-        CGRect priTarget = CGRectMake(leftInset, cardY, cardW, cardH);
-        if (!CGRectEqualToRect(pri.frame, priTarget)) pri.frame = priTarget;
+        // 展开态：铃声卡槽位直接对齐系统第二条滑条(sec)的原生位置与尺寸；
+        // sec 尺寸缺失/为零时，再按双卡几何推算兜底。
+        CGRect target = CGRectZero;
+        if (sec && sec.frame.size.width > 0.0 && sec.frame.size.height > 0.0) {
+            target = sec.frame;
+        } else {
+            CGFloat rootW = root.bounds.size.width;
+            CGFloat cardW = pri.frame.size.width;
+            CGFloat cardH = pri.frame.size.height;
+            CGFloat cardY = pri.frame.origin.y;
+            CGFloat gap = RVExpandedGap;
+            CGFloat leftInset = MAX(0.0, (rootW - 2.0 * cardW - gap) / 2.0);
+            target = CGRectMake(leftInset + cardW + gap, cardY, cardW, cardH);
+        }
         // 隐藏系统自带的第二条滑条，避免与铃声卡片重叠显示。
         if (sec) sec.hidden = YES;
-        CGRect target = CGRectMake(leftInset + cardW + gap, cardY, cardW, cardH);
 
         // 仅在槽位变化时重写 frame，避免拖动时每帧与系统布局打架造成晃动。
         rv.translatesAutoresizingMaskIntoConstraints = YES;
@@ -691,7 +694,7 @@ __attribute__((constructor)) static void RVInstall(void) {
             }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.0.2" forKey:@"version"];
+            [marker setObject:@"1.0.3" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }
