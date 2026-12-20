@@ -31,12 +31,15 @@ static __weak SBRingerControl *RVCapturedRinger = nil;
 static __weak MRUContinuousSliderView *RVLastSec = nil;
 static __weak UIView *RVLastRoot = nil;
 static __weak id RVLastVC = nil;
+// 挂在第二条滑条上的自建铃铛图标（原生 sec 不挂任何 asset）。
+static __weak UIImageView *RVBellIcon = nil;
 // 程序化写 value 时屏蔽自身拖动回调，避免回环写音量。
 static BOOL RVSuppressingValue = NO;
 
 static MRUContinuousSliderView *RVSecondarySlider(UIView *root);
 static void RVInstallRingerHooks(void);
 static void RVApplySecState(id sec);
+static void RVUpdateBellIcon(void);
 static void RVReapply(void);
 
 #pragma mark - 模型层（全部私有调用兜底）
@@ -241,90 +244,108 @@ static void RVApplySecState(id sec) {
         RVSuppressingValue = YES;
         [(CCUIBaseSliderView *)sec setValue:vol];
         RVSuppressingValue = NO;
+        RVUpdateBellIcon();
     } @catch (...) {
     }
 }
 
-// 短按第二条滑条切换静音；拖动由我们自己挂的 pan 识别器接管（系统第二滑条自带追踪被路由状态禁用）。
-static const void *RVTapKey = &RVTapKey;
-static const void *RVPanKey = &RVPanKey;
+#pragma mark - 自建触摸层与铃铛（诊断 1.4.8：外部挂到 sec 的手势全程 state=0，被控件内部手势排他堵死）
 
-@interface RVSecForwarder : NSObject <UIGestureRecognizerDelegate>
-+ (instancetype)shared;
-- (void)rv_secTap:(UITapGestureRecognizer *)tap;
-- (void)rv_secPan:(UIPanGestureRecognizer *)pan;
+// 透明触摸覆盖层：成为命中视图，直接接 touches 序列，绕开系统滑条内部手势的竞争。
+@interface RVCaptureView : UIView
+@property (nonatomic, copy) void (^onUpdate)(float vv);
+@property (nonatomic, assign) CGPoint startPt;
+@property (nonatomic, assign) BOOL moved;
 @end
 
-@implementation RVSecForwarder
-+ (instancetype)shared {
-    static RVSecForwarder *f = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ f = [[RVSecForwarder alloc] init]; });
-    return f;
+@implementation RVCaptureView
+- (void)rv_trackTouch:(UITouch *)touch {
+    UIView *host = self.superview;
+    if (!host || !self.onUpdate) return;
+    CGFloat h = host.bounds.size.height;
+    if (h <= 0.0) return;
+    CGPoint p = [touch locationInView:host];
+    CGFloat dy = p.y - self.startPt.y;
+    if (dy > 10.0 || dy < -10.0) self.moved = YES;
+    float vv = MAX(0.0, MIN(1.0, 1.0 - p.y / h));
+    self.onUpdate(vv);
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesBegan:touches withEvent:event];
+    UITouch *t = touches.anyObject;
+    self.startPt = [t locationInView:self.superview];
+    self.moved = NO;
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesMoved:touches withEvent:event];
+    [self rv_trackTouch:touches.anyObject];
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesEnded:touches withEvent:event];
+    if (!self.moved) { RVToggleMute(); RVApplySecState(self.superview); RVUpdateBellIcon(); }
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesCancelled:touches withEvent:event];
+}
+@end
+
+// 按当前静音态刷新铃铛图标。
+static void RVUpdateBellIcon(void) {
+    @try {
+        UIImageView *iv = RVBellIcon;
+        if (!iv) return;
+        BOOL muted = RVRingerMuted();
+        NSString *name = muted ? @"bell.slash.fill" : @"bell.fill";
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:24.0 weight:UIImageSymbolWeightRegular];
+        iv.image = [UIImage systemImageNamed:name withConfiguration:cfg];
+        iv.tintColor = [UIColor systemBlueColor];
+    } @catch (...) {
+    }
 }
 
-// 我们自己的拖动识别器：直接按触点纵坐标算铃声值，回填原生滑条（更新其填充/标签），写入 Ringtone 类别。
-- (void)rv_secPan:(UIPanGestureRecognizer *)pan {
+// 把追踪到的铃声值写回原生卡片（填充/标签），写入 Ringtone 类别并联动静音。
+static void RVApplyRingerValue(float vv) {
     @try {
-        UIView *v = pan.view;
-        if (!v) return;
-        CGFloat h = v.bounds.size.height;
-        if (h <= 0.0) return;
-        CGPoint loc = [pan locationInView:v];
-        float vv = MAX(0.0, MIN(1.0, 1.0 - loc.y / h));
+        MRUContinuousSliderView *sec = RVLastSec;
         RVSuppressingValue = YES;
-        [(CCUIBaseSliderView *)v setValue:vv];
+        [sec setValue:vv];
         RVSuppressingValue = NO;
         RVSetRingerVolume(vv);
         BOOL wantMuted = vv <= 0.001;
         if (wantMuted != RVRingerMuted()) RVSetMuted(wantMuted);
+        RVUpdateBellIcon();
     } @catch (...) {
     }
 }
 
-- (void)rv_secTap:(UITapGestureRecognizer *)tap {
-    @try {
-        RVToggleMute();
-        RVApplySecState(tap.view);
-    } @catch (...) {
-    }
-}
+static const void *RVCaptureKey = &RVCaptureKey;
 
-// 识别器代理：放行触点、允许与系统自带识别器同时识别，避免被系统 pan/tap 抢占。
-- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
-    return YES;
-}
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
-    return YES;
-}
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
-    return YES;
-}
-@end
-
-static void RVAddTapOnce(id sec) {
+// 在原生 sec 上挂透明触摸层 + 铃铛图标；只挂一次，尺寸随 sec 布局在 Reapply 对齐。
+static void RVAttachCaptureAndBell(MRUContinuousSliderView *sec) {
     @try {
-        if (objc_getAssociatedObject(sec, RVTapKey)) return;
-        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
-            initWithTarget:[RVSecForwarder shared] action:@selector(rv_secTap:)];
-        tap.cancelsTouchesInView = NO;
-        tap.delegate = [RVSecForwarder shared];
-        [sec addGestureRecognizer:tap];
-        objc_setAssociatedObject(sec, RVTapKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    } @catch (...) {
-    }
-}
+        if (!sec) return;
+        RVCaptureView *cap = objc_getAssociatedObject(sec, RVCaptureKey);
+        if (!cap) {
+            cap = [[RVCaptureView alloc] initWithFrame:sec.bounds];
+            cap.backgroundColor = nil;
+            __weak MRUContinuousSliderView *wsec = sec;
+            cap.onUpdate = ^(float vv) {
+                RVLastSec = wsec;
+                RVApplyRingerValue(vv);
+            };
+            [sec addSubview:cap];
+            objc_setAssociatedObject(sec, RVCaptureKey, cap, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
-// 在系统第二滑条上挂我们自己的 pan 识别器，接管拖动（系统自带追踪不可用）。
-static void RVAddPanOnce(id sec) {
-    @try {
-        if (objc_getAssociatedObject(sec, RVPanKey)) return;
-        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc]
-            initWithTarget:[RVSecForwarder shared] action:@selector(rv_secPan:)];
-        pan.cancelsTouchesInView = NO;
-        pan.delegate = [RVSecForwarder shared];
-        [sec addGestureRecognizer:pan];
-        objc_setAssociatedObject(sec, RVPanKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            UIImageView *bell = [[UIImageView alloc] initWithFrame:CGRectMake(0.0, 24.0, sec.bounds.size.width, 34.0)];
+            bell.contentMode = UIViewContentModeScaleAspectFit;
+            bell.userInteractionEnabled = NO;
+            [sec addSubview:bell];
+            RVBellIcon = bell;
+        }
+        cap.frame = sec.bounds;
+        UIImageView *bell = RVBellIcon;
+        if (bell) bell.frame = CGRectMake(0.0, 24.0, sec.bounds.size.width, 34.0);
+        RVUpdateBellIcon();
     } @catch (...) {
     }
 }
@@ -362,20 +383,20 @@ static void RVRefreshAttach(id vc) {
         RVLastSec = sec;
         RVLastVC = vc;
 
+        // 门控在展开动画开始前就置位（紧凑态也预置），避免首帧按单卡居中、第二帧再补位到左槽。
+        if ([root respondsToSelector:@selector(setShowSecondarySlider:)]) {
+            [(MRUVolumeView *)root setShowSecondarySlider:YES];
+        }
+
         if (!RVIsExpanded(root)) {
             sec.hidden = YES;
             return;
         }
 
-        // 保持系统“显示第二条滑条”的门控打开，并在控制器/视图两层都允许交互。
-        if ([root respondsToSelector:@selector(setShowSecondarySlider:)]) {
-            [(MRUVolumeView *)root setShowSecondarySlider:YES];
-        }
         RVEnableInteraction(vc, root, sec);
         sec.hidden = NO;
         sec.userInteractionEnabled = YES;
-        RVAddTapOnce(sec);
-        RVAddPanOnce(sec);
+        RVAttachCaptureAndBell(sec);
         RVApplySecState(sec);
     } @catch (...) {
     }
@@ -387,15 +408,17 @@ static void RVReapply(void) {
         UIView *root = RVLastRoot;
         MRUContinuousSliderView *sec = RVLastSec;
         if (!root || !sec) return;
+        // 门控持续守住，并重对齐触摸层/铃铛尺寸。
+        if ([root respondsToSelector:@selector(setShowSecondarySlider:)]) {
+            [(MRUVolumeView *)root setShowSecondarySlider:YES];
+        }
         if (!RVIsExpanded(root)) {
             sec.hidden = YES;
             return;
         }
-        if ([root respondsToSelector:@selector(setShowSecondarySlider:)]) {
-            [(MRUVolumeView *)root setShowSecondarySlider:YES];
-        }
         RVEnableInteraction(RVLastVC, root, sec);
         sec.hidden = NO;
+        RVAttachCaptureAndBell(sec);
         RVApplySecState(sec);
     } @catch (...) {
     }
@@ -567,7 +590,7 @@ __attribute__((constructor)) static void RVInstall(void) {
             }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.6.1" forKey:@"version"];
+            [marker setObject:@"1.6.2" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }
