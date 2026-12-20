@@ -34,6 +34,7 @@ static const CGFloat RVExpandedGap = 20.0;
 static MRUContinuousSliderView *RVSecondarySlider(UIView *root);
 static MRUContinuousSliderView *RVPrimarySlider(UIView *root);
 static void RVInstallRingerHooks(void);
+static void RVSetFrameSnap(UIView *v, CGRect f);
 
 // 读取系统滑条圆角（continuousSliderCornerRadius），缺失返回 0。
 static CGFloat RVSliderCornerRadius(id slider) {
