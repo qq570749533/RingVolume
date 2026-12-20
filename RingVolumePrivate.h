@@ -27,6 +27,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)sharedInstance;
 @property (nonatomic, readonly) BOOL ringerMuted;
 - (BOOL)isRingerMuted;
+- (BOOL)isMuted;
 - (void)toggleRingerMute;
 - (void)setRingerMuted:(BOOL)muted;
 @end

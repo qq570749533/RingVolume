@@ -28,8 +28,8 @@
     _trackView = [[UIView alloc] init];
     _trackView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
     _trackView.clipsToBounds = YES;
-    _trackView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.22].CGColor;
-    _trackView.layer.borderWidth = 1.0;
+    _trackView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.30].CGColor;
+    _trackView.layer.borderWidth = 1.5;
     [self addSubview:_trackView];
 
     _fillView = [[UIView alloc] init];
@@ -136,7 +136,7 @@
     NSString *name = muted ? @"bell.slash.fill" : @"bell.fill";
     UIImage *img = [UIImage systemImageNamed:name] ?: [UIImage systemImageNamed:@"bell.fill"];
     self.glyphView.image = img;
-    self.glyphView.alpha = muted ? 0.4 : 1.0;
+    self.glyphView.alpha = 1.0;
 
     [self refreshFill];
     [self updateLabel];

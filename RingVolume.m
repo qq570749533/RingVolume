@@ -153,8 +153,23 @@ static BOOL RVRingerMuted(void) {
     @try {
         SBRingerControl *rc = RVRingerControl();
         if (!rc) return NO;
-        if (![rc respondsToSelector:@selector(isRingerMuted)]) return NO;
-        return [rc isRingerMuted];
+        // 多路径读取静音态：实例方法 / 属性 getter / KVC，避免单一选择器不响应导致恒为 NO。
+        if ([rc respondsToSelector:@selector(isRingerMuted)]) {
+            return [rc isRingerMuted];
+        }
+        if ([rc respondsToSelector:@selector(ringerMuted)]) {
+            return [rc ringerMuted];
+        }
+        if ([rc respondsToSelector:@selector(isMuted)]) {
+            return [rc isMuted];
+        }
+        id v = [rc valueForKey:@"ringerMuted"];
+        if (v) return [v boolValue];
+        v = [rc valueForKey:@"isRingerMuted"];
+        if (v) return [v boolValue];
+        v = [rc valueForKey:@"isMuted"];
+        if (v) return [v boolValue];
+        return NO;
     } @catch (...) {
         return NO;
     }
@@ -212,12 +227,12 @@ static MRUContinuousSliderView *RVPrimarySlider(UIView *root) {
     return nil;
 }
 
-// 找到外层 overlay 容器（宽度 >= 300 的祖先，不含 root 自身）。
+// 找到外层 overlay 容器（宽 430 的祖先，不含 root 与同帧的 ContentContainerView）。
 static UIView *RVOverlayAncestor(UIView *root) {
     @try {
         UIView *v = root.superview;
-        for (int i = 0; i < 4 && v; i++) {
-            if (v.bounds.size.width >= 300.0) return v;
+        for (int i = 0; i < 5 && v; i++) {
+            if (v.bounds.size.width >= 400.0) return v;
             v = v.superview;
         }
     } @catch (...) {
@@ -366,7 +381,7 @@ __attribute__((constructor)) static void RVInstall(void) {
         @try {
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.3.4" forKey:@"version"];
+            [marker setObject:@"1.3.5" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }
