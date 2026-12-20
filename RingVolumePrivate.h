@@ -46,8 +46,6 @@ NS_ASSUME_NONNULL_BEGIN
 // 滑条基类：value 为 0..1。
 @interface CCUIBaseSliderView : UIControl
 @property (nonatomic, assign) float value;
-- (void)setGlyphImage:(UIImage *)image;
-- (void)setGlyphVisible:(BOOL)visible;
 - (void)setGlyphPackageDescription:(NSString *)description;
 - (void)setGlyphState:(id)state;
 @end

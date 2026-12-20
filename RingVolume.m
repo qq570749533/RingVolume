@@ -231,25 +231,15 @@ static MRUContinuousSliderView *RVSecondarySlider(UIView *root) {
 
 #pragma mark - 复用第二条滑条
 
-// 把系统第二条滑条刷成铃声槽：回填铃声音量、换铃铛/斜杠图标。
+// 把系统第二条滑条刷成铃声槽：只回填铃声音量，外观（图标/填充/标签）全部交给原生滑条，
+// 不注入自定义 glyph 或材质，观察系统/其它插件是否补原生图标。
 static void RVApplySecState(id sec) {
     @try {
         if (!sec) return;
         float vol = RVRingerVolume();
-        BOOL muted = RVRingerMuted();
-
         RVSuppressingValue = YES;
         [(CCUIBaseSliderView *)sec setValue:vol];
         RVSuppressingValue = NO;
-
-        NSString *name = muted ? @"bell.slash.fill" : @"bell.fill";
-        UIImage *img = [UIImage systemImageNamed:name];
-        if (img && [sec respondsToSelector:@selector(setGlyphImage:)]) {
-            [sec setGlyphImage:img];
-        }
-        if ([sec respondsToSelector:@selector(setGlyphVisible:)]) {
-            [sec setGlyphVisible:YES];
-        }
     } @catch (...) {
     }
 }
@@ -509,7 +499,7 @@ __attribute__((constructor)) static void RVInstall(void) {
             }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.5.0" forKey:@"version"];
+            [marker setObject:@"1.5.1" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }
