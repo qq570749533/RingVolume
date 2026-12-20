@@ -348,6 +348,8 @@ static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
             iconCenterY = CGRectGetMidY(spAbs);
 
             // 把真喇叭水平居中到左卡上方（bg 坐标系）；不隐藏任何空路由。
+            // 关掉其 Auto Layout 约束、交由 frame 布局，避免首帧被系统布局弹回。
+            speaker.translatesAutoresizingMaskIntoConstraints = YES;
             CGPoint target = [overlay convertPoint:CGPointMake(leftCenterX, 0) toView:bg];
             CGRect sf = speaker.frame;
             sf.origin.x = target.x - sf.size.width / 2.0;
@@ -449,7 +451,7 @@ __attribute__((constructor)) static void RVInstall(void) {
         @try {
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.4.0" forKey:@"version"];
+            [marker setObject:@"1.4.1" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }
