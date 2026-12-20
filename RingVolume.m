@@ -34,8 +34,6 @@ static const CGFloat RVExpandedGap = 20.0;
 static MRUContinuousSliderView *RVSecondarySlider(UIView *root);
 static MRUContinuousSliderView *RVPrimarySlider(UIView *root);
 static void RVInstallRingerHooks(void);
-static void RVPinSlot(UIView *v, UIView *root, CGRect slot);
-static void RVUnpinSlot(UIView *v);
 
 // 读取系统滑条圆角（continuousSliderCornerRadius），缺失返回 0。
 static CGFloat RVSliderCornerRadius(id slider) {
@@ -71,31 +69,32 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
 
         BOOL expanded = RVIsExpanded(root) && pri;
         if (!expanded) {
-            // 紧凑态：撤销我方约束、恢复系统原生布局，铃声卡隐藏。
-            RVUnpinSlot(pri);
-            RVUnpinSlot(rv);
+            // 紧凑态（收起的控制中心）：铃声卡不显示，避免第二条卡片被挤到屏幕边缘露出一截。
             rv.hidden = YES;
             return;
         }
         rv.hidden = NO;
 
-        // 展开态：两条等宽卡片在容器内居中并排。用 Auto Layout 约束钉到左右槽位，
-        // 由系统自身布局/展开动画顺着约束走到最终位置，避免每趟手写 frame 与系统拉扯。
+        // 展开态：两条等宽卡片在容器内居中并排，媒体条左移到左槽、铃声条占右槽。
         CGFloat rootW = root.bounds.size.width;
         CGFloat cardW = pri.frame.size.width;
-        if (cardW < 100.0) cardW = 150.0;
         CGFloat cardH = pri.frame.size.height;
-        if (cardH < 100.0) cardH = 400.0;
         CGFloat cardY = pri.frame.origin.y;
         CGFloat gap = RVExpandedGap;
         CGFloat leftInset = MAX(0.0, (rootW - 2.0 * cardW - gap) / 2.0);
 
         CGRect priTarget = CGRectMake(leftInset, cardY, cardW, cardH);
-        RVPinSlot(pri, root, priTarget);
+        if (!CGRectEqualToRect(pri.frame, priTarget)) pri.frame = priTarget;
         // 隐藏系统自带的第二条滑条，避免与铃声卡片重叠显示。
         if (sec) sec.hidden = YES;
         CGRect target = CGRectMake(leftInset + cardW + gap, cardY, cardW, cardH);
-        RVPinSlot(rv, root, target);
+
+        // 仅在槽位变化时重写 frame，避免拖动时每帧与系统布局打架造成晃动。
+        rv.translatesAutoresizingMaskIntoConstraints = YES;
+        if (!CGRectEqualToRect(rv.frame, target)) {
+            [NSLayoutConstraint deactivateConstraints:rv.constraints];
+            rv.frame = target;
+        }
     } @catch (...) {
     }
 }
@@ -379,66 +378,6 @@ static UIView *RVSpeakerAsset(UIView *bg) {
         if (RVHasNonEmptyLabel(a)) return a;
     }
     return assets.firstObject;
-}
-
-// 我方为槽位装的约束（leading/width/height/centerY），收起态撤销。
-static const void *RVSlotConstraintsKey = &RVSlotConstraintsKey;
-// 收起态需要恢复的系统原约束（钉住时留存）。
-static const void *RVSystemConstraintsKey = &RVSystemConstraintsKey;
-
-// 撤销我方槽位约束，恢复系统原约束与 autoresizing，让系统原生布局在收起态继续接管。
-static void RVUnpinSlot(UIView *v) {
-    @try {
-        if (!v) return;
-        NSArray *ours = objc_getAssociatedObject(v, RVSlotConstraintsKey);
-        if (ours) [NSLayoutConstraint deactivateConstraints:ours];
-        NSArray *sys = objc_getAssociatedObject(v, RVSystemConstraintsKey);
-        if (sys) [NSLayoutConstraint activateConstraints:sys];
-        objc_setAssociatedObject(v, RVSlotConstraintsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        objc_setAssociatedObject(v, RVSystemConstraintsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        v.translatesAutoresizingMaskIntoConstraints = YES;
-    } @catch (...) {
-    }
-}
-
-// 在 root 内把 v 钉到 slot 矩形（约束定位，替代每趟手写 frame）。
-// 幂等：先撤上一轮我方约束；首次钉住前留存并暂停系统既有约束，避免与我们的 leading/width 冲突。
-static void RVPinSlot(UIView *v, UIView *root, CGRect slot) {
-    @try {
-        if (!v || !root) return;
-
-        NSArray *oldOurs = objc_getAssociatedObject(v, RVSlotConstraintsKey);
-        if (oldOurs) [NSLayoutConstraint deactivateConstraints:oldOurs];
-
-        NSArray *sys = objc_getAssociatedObject(v, RVSystemConstraintsKey);
-        if (!sys) {
-            NSMutableArray *collect = [NSMutableArray array];
-            UIView *ancestor = v;
-            while (ancestor) {
-                for (NSLayoutConstraint *c in ancestor.constraints) {
-                    if (c.firstItem == (id)v || c.secondItem == (id)v) [collect addObject:c];
-                }
-                ancestor = ancestor.superview;
-            }
-            sys = collect;
-            if (sys.count > 0) {
-                [NSLayoutConstraint deactivateConstraints:sys];
-                objc_setAssociatedObject(v, RVSystemConstraintsKey, sys, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            }
-        } else {
-            [NSLayoutConstraint deactivateConstraints:sys];
-        }
-
-        v.translatesAutoresizingMaskIntoConstraints = NO;
-        NSMutableArray *ours = [NSMutableArray array];
-        [ours addObject:[NSLayoutConstraint constraintWithItem:v attribute:NSLayoutAttributeLeading relatedBy:NSLayoutRelationEqual toItem:root attribute:NSLayoutAttributeLeading multiplier:1.0 constant:slot.origin.x]];
-        [ours addObject:[NSLayoutConstraint constraintWithItem:v attribute:NSLayoutAttributeCenterY relatedBy:NSLayoutRelationEqual toItem:root attribute:NSLayoutAttributeCenterY multiplier:1.0 constant:0]];
-        [ours addObject:[NSLayoutConstraint constraintWithItem:v attribute:NSLayoutAttributeWidth relatedBy:NSLayoutRelationEqual toItem:nil attribute:NSLayoutAttributeNotAnAttribute multiplier:1.0 constant:slot.size.width]];
-        [ours addObject:[NSLayoutConstraint constraintWithItem:v attribute:NSLayoutAttributeHeight relatedBy:NSLayoutRelationEqual toItem:nil attribute:NSLayoutAttributeNotAnAttribute multiplier:1.0 constant:slot.size.height]];
-        [NSLayoutConstraint activateConstraints:ours];
-        objc_setAssociatedObject(v, RVSlotConstraintsKey, ours, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    } @catch (...) {
-    }
 }
 
 // 解除视图在自身及整条祖先链上的 Auto Layout 约束，改由 frame 定位，避免系统布局回弹。
