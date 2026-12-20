@@ -29,6 +29,8 @@ static __weak SBRingerControl *RVCapturedRinger = nil;
 // 最近一次挂载的铃声滑条与其内容视图，供背景布局回调再次重排头部。
 static __weak RingVolumeRingerSliderView *RVLastRv = nil;
 static __weak UIView *RVLastRoot = nil;
+// 喇叭 asset 被挂到 overlay 后不在 bg 子树，缓存实例供后续布局回调复用。
+static __weak UIView *RVLastSpeaker = nil;
 
 static MRUContinuousSliderView *RVSecondarySlider(UIView *root);
 static MRUContinuousSliderView *RVPrimarySlider(UIView *root);
@@ -400,6 +402,8 @@ static UIView *RVSpeakerAsset(UIView *bg) {
 // 系统约束可能装在非父视图的祖先上，逐级向上遍历引用该视图的约束；解绑一次即可，
 // 后续布局由 frame 写入接管，无需每帧重复遍历约束。
 static const void *RVDetachedLayoutKey = &RVDetachedLayoutKey;
+// 喇叭被临时挂到 overlay 前的系统原父级，收起时归还。
+static const void *RVOrigSuperKey = &RVOrigSuperKey;
 
 static void RVDetachFromLayout(UIView *v) {
     @try {
@@ -440,17 +444,26 @@ static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
     @try {
         if (!rv.glyphView) return;
 
-        // 紧凑态：铃铛收回卡片内。
+        UIView *overlay = RVOverlayAncestor(root);
+        UIView *bg = overlay ? RVFindView(overlay, @"MRUVolumeBackgroundView") : nil;
+        UIView *speaker = RVLastSpeaker;
+        if (!speaker) {
+            speaker = bg ? RVSpeakerAsset(bg) : nil;
+            RVLastSpeaker = speaker;
+        }
+
+        // 紧凑态：铃铛收回卡片内；喇叭归还系统原父级，交回系统布局。
         if (!RVIsExpanded(root)) {
             if (rv.glyphView.superview != rv) [rv addSubview:rv.glyphView];
+            if (speaker && speaker.superview == overlay) {
+                UIView *orig = objc_getAssociatedObject(speaker, RVOrigSuperKey);
+                if (orig) [orig addSubview:speaker];
+            }
             return;
         }
 
-        UIView *overlay = RVOverlayAncestor(root);
-        if (!overlay) return;
-
         MRUContinuousSliderView *pri = RVPrimarySlider(root);
-        if (!pri) return;
+        if (!overlay || !pri || !speaker) return;
 
         CGRect rightRect = [rv convertRect:rv.bounds toView:overlay];
         CGFloat rightCenterX = CGRectGetMidX(rightRect);
@@ -459,21 +472,20 @@ static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
         CGRect priAbs = [root convertRect:pri.frame toView:overlay];
         CGFloat leftCenterX = CGRectGetMidX(priAbs);
 
-        // 取系统喇叭行的垂直中心作为铃铛对齐参考。
-        CGFloat iconCenterY = 165.0;
-        UIView *bg = RVFindView(overlay, @"MRUVolumeBackgroundView");
-        UIView *speaker = RVSpeakerAsset(bg);
-        if (speaker) {
-            CGRect spAbs = [speaker convertRect:speaker.bounds toView:overlay];
-            iconCenterY = CGRectGetMidY(spAbs);
+        CGRect spAbs = [speaker convertRect:speaker.bounds toView:overlay];
+        CGFloat iconCenterY = CGRectGetMidY(spAbs);
 
-            // 解除真喇叭的系统约束、交由 frame 定位；不隐藏任何空路由。
-            RVDetachFromLayout(speaker);
-            CGPoint target = [overlay convertPoint:CGPointMake(leftCenterX, 0) toView:bg];
-            CGRect sf = speaker.frame;
-            sf.origin.x = target.x - sf.size.width / 2.0;
-            RVSetFrameSnap(speaker, sf);
+        // 解除喇叭系统约束，并把它移出 bg/pri 动画子树、挂到 overlay，
+        // 脱离展开补位动画的父级坐标系，避免随 primary 从中间滑到左卡。
+        RVDetachFromLayout(speaker);
+        if (speaker.superview != overlay) {
+            if (!objc_getAssociatedObject(speaker, RVOrigSuperKey)) {
+                objc_setAssociatedObject(speaker, RVOrigSuperKey, speaker.superview, OBJC_ASSOCIATION_ASSIGN);
+            }
+            [overlay addSubview:speaker];
         }
+        CGRect spTarget = CGRectMake(leftCenterX - spAbs.size.width / 2.0, spAbs.origin.y, spAbs.size.width, spAbs.size.height);
+        RVSetFrameSnap(speaker, spTarget);
 
         // 铃铛挂到外层 overlay，右卡上方，与喇叭同一行。
         if (rv.glyphView.superview != overlay) {
@@ -701,7 +713,7 @@ __attribute__((constructor)) static void RVInstall(void) {
             }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.2.5" forKey:@"version"];
+            [marker setObject:@"1.2.6" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }
