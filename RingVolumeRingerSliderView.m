@@ -1,8 +1,33 @@
 #import "RingVolumeRingerSliderView.h"
+#import <objc/runtime.h>
+
+// 与系统媒体卡一致的材质配方（iOS 16.5 真机日志采集，参考 Ring(yandevelop) 同款）。
+// backdrop：卡片背景毛玻璃；fill：底部填充材料，按填充高度裁剪。
+static NSString *const RVBackdropRecipe = @"modulesBackgroundSheer";
+static NSString *const RVFillRecipe = @"moduleFill.highlight.generatedRecipe";
+
+// 运行时按类名取 MTMaterialView，调用 +materialViewWithRecipeNamed:；
+// 类/选择器缺失或异常时返回 nil，由调用方兜底为纯色视图。
+static UIView *RVMakeMaterial(NSString *recipe) {
+    @try {
+        Class matCls = objc_getClass("MTMaterialView");
+        if (!matCls) return nil;
+        SEL sel = @selector(materialViewWithRecipeNamed:);
+        if (![matCls respondsToSelector:sel]) return nil;
+        IMP imp = [matCls methodForSelector:sel];
+        UIView *(*ctor)(Class, SEL, NSString *) = (UIView *(*)(Class, SEL, NSString *))imp;
+        UIView *mat = ctor(matCls, sel, recipe);
+        if (mat) mat.backgroundColor = [UIColor clearColor];
+        return mat;
+    } @catch (...) {
+        return nil;
+    }
+}
 
 @interface RingVolumeRingerSliderView ()
-@property (nonatomic, strong) UIView *trackView;
-@property (nonatomic, strong) UIView *fillView;
+@property (nonatomic, strong) UIView *backdropView;   // 卡片背景材质（毛玻璃）
+@property (nonatomic, strong) UIView *fillClip;       // 填充裁剪容器（按填充高度裁剪）
+@property (nonatomic, strong) UIView *fillMaterial;   // 底部填充材料
 @property (nonatomic, readwrite) UIImageView *glyphView;
 @property (nonatomic, strong) UILabel *percentLabel;
 @property (nonatomic, assign) BOOL muted;
@@ -27,17 +52,27 @@
     self.clipsToBounds = YES;
     self.backgroundColor = [UIColor clearColor];
 
-    _trackView = [[UIView alloc] init];
-    _trackView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.10];
-    _trackView.clipsToBounds = YES;
-    // 对齐系统媒体卡滑条自身层：0.5pt 白（可见卡片描边）。
-    _trackView.layer.borderWidth = 0.5;
-    _trackView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:1.0].CGColor;
-    [self addSubview:_trackView];
+    // 背景：优先系统毛玻璃材质，兜底淡白透纯色。
+    UIView *backdrop = RVMakeMaterial(RVBackdropRecipe);
+    if (!backdrop) {
+        backdrop = [[UIView alloc] init];
+        backdrop.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.10];
+    }
+    backdrop.clipsToBounds = YES;
+    _backdropView = backdrop;
+    [self addSubview:_backdropView];
 
-    _fillView = [[UIView alloc] init];
-    _fillView.backgroundColor = [UIColor whiteColor];
-    [_trackView addSubview:_fillView];
+    // 填充容器：按当前填充高度裁剪；内部为系统填充材料。
+    _fillClip = [[UIView alloc] init];
+    _fillClip.clipsToBounds = YES;
+    UIView *fillMat = RVMakeMaterial(RVFillRecipe);
+    if (!fillMat) {
+        fillMat = [[UIView alloc] init];
+        fillMat.backgroundColor = [UIColor whiteColor];
+    }
+    _fillMaterial = fillMat;
+    [_fillClip addSubview:_fillMaterial];
+    [self addSubview:_fillClip];
 
     _glyphView = [[UIImageView alloc] init];
     _glyphView.contentMode = UIViewContentModeScaleAspectFit;
@@ -70,13 +105,14 @@
     self.layer.cornerRadius = R;
     self.layer.masksToBounds = YES;
 
-    _trackView.frame = b;
-    _trackView.layer.cornerRadius = R;
-    _trackView.layer.masksToBounds = YES;
+    _backdropView.frame = b;
+    _backdropView.layer.cornerRadius = R;
+    _backdropView.layer.masksToBounds = YES;
 
     CGFloat h = b.size.height;
     CGFloat fillH = h * MAX(0.0, MIN(1.0, self.ringerValue));
-    _fillView.frame = CGRectMake(0.0, h - fillH, b.size.width, fillH);
+    _fillClip.frame = CGRectMake(0.0, h - fillH, b.size.width, fillH);
+    _fillMaterial.frame = _fillClip.bounds;
 
     // 铃铛若已被挂到外层头部行，则不在卡片内重新定位。
     if (self.glyphView.superview == self) {
@@ -138,9 +174,9 @@
             for (UIView *s in v.subviews) [stack addObject:s];
         }
         if (best && bestW > 0.0) {
-            _trackView.layer.borderWidth = best.borderWidth;
-            _trackView.layer.borderColor = best.borderColor;
-            _trackView.layer.cornerRadius = best.cornerRadius;
+            _backdropView.layer.borderWidth = best.borderWidth;
+            _backdropView.layer.borderColor = best.borderColor;
+            _backdropView.layer.cornerRadius = best.cornerRadius;
         }
     } @catch (...) {
     }
