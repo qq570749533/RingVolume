@@ -25,6 +25,8 @@
 
 static NSString *const RVRingerCategory = @"Ringtone";
 static NSString *const RVPrefsSuite = @"com.fan.ring";
+// 经 SBRingerControl / SBVolumeControl 初始化钩子捕获的铃声控制实例（弱引用）。
+static __weak SBRingerControl *RVCapturedRinger = nil;
 static const CGFloat RVSliderGap = 28.7;
 static const CGFloat RVExpandedGap = 20.0;
 
@@ -113,7 +115,10 @@ static AVSystemController *RVAVSystemController(void) {
 
 static SBRingerControl *RVRingerControl(void) {
     @try {
-        // 路径一：SBRingerControl 自身单例。
+        // 优先：初始化钩子捕获的实例。
+        if (RVCapturedRinger) return RVCapturedRinger;
+
+        // 路径一：SBRingerControl 自身单例（若存在）。
         Class rcCls = objc_getClass("SBRingerControl");
         if (rcCls && [rcCls respondsToSelector:@selector(sharedInstance)]) {
             id rc = [rcCls sharedInstance];
@@ -121,21 +126,22 @@ static SBRingerControl *RVRingerControl(void) {
         }
         // 路径二：SBVolumeControl 持有者经 KVC 取内部 ringerControl（含 soundController 嵌套）。
         Class vcCls = objc_getClass("SBVolumeControl");
-        if (!vcCls || ![vcCls respondsToSelector:@selector(sharedInstance)]) return nil;
-        id vc = [vcCls sharedInstance];
-        if (!vc) return nil;
-        NSArray<NSString *> *rcKeys = @[@"ringerControl", @"_ringerControl", @"ringer", @"_ringer"];
-        for (NSString *k in rcKeys) {
-            id rc = [vc valueForKey:k];
-            if (rc) return (SBRingerControl *)rc;
-        }
-        // 嵌套在 soundController 下再取一层。
-        for (NSString *sk in @[@"soundController", @"_soundController"]) {
-            id sc = [vc valueForKey:sk];
-            if (!sc) continue;
-            for (NSString *k in rcKeys) {
-                id rc = [sc valueForKey:k];
-                if (rc) return (SBRingerControl *)rc;
+        if (vcCls && [vcCls respondsToSelector:@selector(sharedInstance)]) {
+            id vc = [vcCls sharedInstance];
+            if (vc) {
+                NSArray<NSString *> *rcKeys = @[@"ringerControl", @"_ringerControl", @"ringer", @"_ringer"];
+                for (NSString *k in rcKeys) {
+                    id rc = [vc valueForKey:k];
+                    if (rc) return (SBRingerControl *)rc;
+                }
+                for (NSString *sk in @[@"soundController", @"_soundController"]) {
+                    id sc = [vc valueForKey:sk];
+                    if (!sc) continue;
+                    for (NSString *k in rcKeys) {
+                        id rc = [sc valueForKey:k];
+                        if (rc) return (SBRingerControl *)rc;
+                    }
+                }
             }
         }
     } @catch (...) {
@@ -170,9 +176,9 @@ static BOOL RVRingerMuted(void) {
     @try {
         SBRingerControl *rc = RVRingerControl();
         if (!rc) return NO;
-        // 实例方法优先：逐个尝试真实响应的选择器。
-        if ([rc respondsToSelector:@selector(isMuted)]) return [rc isMuted];
+        // 实例方法优先：真机 dump 确认 isRingerMuted 为真实 getter。
         if ([rc respondsToSelector:@selector(isRingerMuted)]) return [rc isRingerMuted];
+        if ([rc respondsToSelector:@selector(isMuted)]) return [rc isMuted];
         if ([rc respondsToSelector:@selector(ringerMuted)]) return [rc ringerMuted];
         // KVC 兜底：属性 getter 未命中时回退到下划线 ivar（参考实现 ivar 为 _isMuted）。
         NSArray<NSString *> *keys = @[@"isMuted", @"_isMuted", @"isRingerMuted", @"_isRingerMuted", @"ringerMuted", @"_ringerMuted"];
@@ -314,6 +320,25 @@ static UIView *RVSpeakerAsset(UIView *bg) {
     return assets.firstObject;
 }
 
+// 解除视图在父与自身上的 Auto Layout 约束，改由 frame 定位，避免系统布局回弹。
+static void RVDetachFromLayout(UIView *v) {
+    @try {
+        UIView *parent = v.superview;
+        if (parent) {
+            NSMutableArray *kill = [NSMutableArray array];
+            for (NSLayoutConstraint *c in parent.constraints) {
+                if (c.firstItem == (id)v || c.secondItem == (id)v) [kill addObject:c];
+            }
+            [NSLayoutConstraint deactivateConstraints:kill];
+        }
+        NSMutableArray *selfKill = [NSMutableArray array];
+        for (NSLayoutConstraint *c in v.constraints) [selfKill addObject:c];
+        [NSLayoutConstraint deactivateConstraints:selfKill];
+        v.translatesAutoresizingMaskIntoConstraints = YES;
+    } @catch (...) {
+    }
+}
+
 // 展开态：铃铛挂到外层 overlay 右卡上方，与系统喇叭同一行。
 // 真喇叭按非空标签识别并居中到左卡上方；不隐藏空路由占位，避免图标消失。
 static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
@@ -347,9 +372,8 @@ static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
             CGRect spAbs = [speaker convertRect:speaker.bounds toView:overlay];
             iconCenterY = CGRectGetMidY(spAbs);
 
-            // 把真喇叭水平居中到左卡上方（bg 坐标系）；不隐藏任何空路由。
-            // 关掉其 Auto Layout 约束、交由 frame 布局，避免首帧被系统布局弹回。
-            speaker.translatesAutoresizingMaskIntoConstraints = YES;
+            // 解除真喇叭的系统约束、交由 frame 定位；不隐藏任何空路由。
+            RVDetachFromLayout(speaker);
             CGPoint target = [overlay convertPoint:CGPointMake(leftCenterX, 0) toView:bg];
             CGRect sf = speaker.frame;
             sf.origin.x = target.x - sf.size.width / 2.0;
@@ -435,6 +459,43 @@ static void RVSwizzle(Class cls, SEL sel, IMP newImp, IMP *origOut) {
     }
 }
 
+// 捕获钩子：SBRingerControl / SBVolumeControl 初始化与静音设置被调用时记录实例。
+static IMP rv_orig_rc_init = NULL;
+static IMP rv_orig_rc_setMuted = NULL;
+static IMP rv_orig_vc_init = NULL;
+
+static id rv_rc_init(id self, SEL _cmd, id bm, id sc) {
+    if (rv_orig_rc_init) self = ((id (*)(id, SEL, id, id))rv_orig_rc_init)(self, _cmd, bm, sc);
+    RVCapturedRinger = (SBRingerControl *)self;
+    return self;
+}
+
+static void rv_rc_setMuted(id self, SEL _cmd, BOOL muted) {
+    if (rv_orig_rc_setMuted) ((void (*)(id, SEL, BOOL))rv_orig_rc_setMuted)(self, _cmd, muted);
+    RVCapturedRinger = (SBRingerControl *)self;
+}
+
+static id rv_vc_init(id self, SEL _cmd, id hud, id ringer, id tele, id conf) {
+    if (rv_orig_vc_init) self = ((id (*)(id, SEL, id, id, id, id))rv_orig_vc_init)(self, _cmd, hud, ringer, tele, conf);
+    if (ringer) RVCapturedRinger = (SBRingerControl *)ringer;
+    return self;
+}
+
+static void RVInstallRingerHooks(void) {
+    @try {
+        Class rc = objc_getClass("SBRingerControl");
+        if (rc) {
+            RVSwizzle(rc, @selector(initWithBannerManager:soundController:), (IMP)rv_rc_init, &rv_orig_rc_init);
+            RVSwizzle(rc, @selector(setRingerMuted:), (IMP)rv_rc_setMuted, &rv_orig_rc_setMuted);
+        }
+        Class vc = objc_getClass("SBVolumeControl");
+        if (vc) {
+            RVSwizzle(vc, @selector(initWithHUDController:ringerControl:telephonyManager:conferenceManager:), (IMP)rv_vc_init, &rv_orig_vc_init);
+        }
+    } @catch (...) {
+    }
+}
+
 __attribute__((constructor)) static void RVInstall(void) {
     @try {
         Class volumeVC = objc_getClass("MRUVolumeViewController");
@@ -444,6 +505,7 @@ __attribute__((constructor)) static void RVInstall(void) {
             RVSwizzle(volumeVC, @selector(viewDidLayoutSubviews),
                       (IMP)rv_viewDidLayoutSubviews, &rv_orig_viewDidLayoutSubviews);
         }
+        RVInstallRingerHooks();
     } @catch (...) {
     }
 
@@ -451,7 +513,7 @@ __attribute__((constructor)) static void RVInstall(void) {
         @try {
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.4.1" forKey:@"version"];
+            [marker setObject:@"1.4.2" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }
