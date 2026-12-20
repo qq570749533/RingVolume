@@ -503,6 +503,7 @@ static void RVAttachRingerView(id vc) {
 static IMP rv_orig_viewDidLoad = NULL;
 static IMP rv_orig_viewDidLayoutSubviews = NULL;
 static IMP rv_orig_bgViewDidLayout = NULL;
+static IMP rv_orig_bgViewLayout = NULL;
 
 static void rv_viewDidLoad(id self, SEL _cmd) {
     if (rv_orig_viewDidLoad) ((void (*)(id, SEL))rv_orig_viewDidLoad)(self, _cmd);
@@ -514,15 +515,24 @@ static void rv_viewDidLayoutSubviews(id self, SEL _cmd) {
     RVAttachRingerView(self);
 }
 
-// 背景控制器自身布局完成后，再次把喇叭压回左卡上方（系统约束在此之后才定位完）。
-static void rv_bg_viewDidLayoutSubviews(id self, SEL _cmd) {
-    if (rv_orig_bgViewDidLayout) ((void (*)(id, SEL))rv_orig_bgViewDidLayout)(self, _cmd);
+// 背景视图/控制器自身布局完成后，再次把喇叭压回左卡上方（系统在此之后才定位完）。
+static void rv_bg_reapplyHeader(void) {
     @try {
         RingVolumeRingerSliderView *rv = RVLastRv;
         UIView *root = RVLastRoot;
         if (rv && root) RVLayoutHeader(root, rv);
     } @catch (...) {
     }
+}
+
+static void rv_bg_viewDidLayoutSubviews(id self, SEL _cmd) {
+    if (rv_orig_bgViewDidLayout) ((void (*)(id, SEL))rv_orig_bgViewDidLayout)(self, _cmd);
+    rv_bg_reapplyHeader();
+}
+
+static void rv_bg_view_layoutSubviews(id self, SEL _cmd) {
+    if (rv_orig_bgViewLayout) ((void (*)(id, SEL))rv_orig_bgViewLayout)(self, _cmd);
+    rv_bg_reapplyHeader();
 }
 
 // 安全 swizzle：class_addMethod 成功说明目标类原本没有自己实现（继承自基类），
@@ -618,6 +628,11 @@ __attribute__((constructor)) static void RVInstall(void) {
             RVSwizzle(bgVC, @selector(viewDidLayoutSubviews),
                       (IMP)rv_bg_viewDidLayoutSubviews, &rv_orig_bgViewDidLayout);
         }
+        Class bgView = objc_getClass("MRUVolumeBackgroundView");
+        if (bgView) {
+            RVSwizzle(bgView, @selector(layoutSubviews),
+                      (IMP)rv_bg_view_layoutSubviews, &rv_orig_bgViewLayout);
+        }
         RVInstallRingerHooks();
     } @catch (...) {
     }
@@ -630,6 +645,11 @@ __attribute__((constructor)) static void RVInstall(void) {
             if (bgVC && !rv_orig_bgViewDidLayout) {
                 RVSwizzle(bgVC, @selector(viewDidLayoutSubviews),
                           (IMP)rv_bg_viewDidLayoutSubviews, &rv_orig_bgViewDidLayout);
+            }
+            Class bgView = objc_getClass("MRUVolumeBackgroundView");
+            if (bgView && !rv_orig_bgViewLayout) {
+                RVSwizzle(bgView, @selector(layoutSubviews),
+                          (IMP)rv_bg_view_layoutSubviews, &rv_orig_bgViewLayout);
             }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
