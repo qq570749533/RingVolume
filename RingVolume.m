@@ -35,6 +35,7 @@ static MRUContinuousSliderView *RVSecondarySlider(UIView *root);
 static MRUContinuousSliderView *RVPrimarySlider(UIView *root);
 static void RVInstallRingerHooks(void);
 static void RVSetFrameSnap(UIView *v, CGRect f);
+static void RVPreferSecondarySlider(UIView *root);
 
 // 读取系统滑条圆角（continuousSliderCornerRadius），缺失返回 0。
 static CGFloat RVSliderCornerRadius(id slider) {
@@ -80,16 +81,14 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
         // 描边对齐媒体卡：拷系统卡片自身层（0.5pt 白）边框到铃声卡背景层。
         [rv copyBorderFrom:pri];
 
-        // 展开态：媒体卡定位到左槽，铃声卡占相邻右槽；按媒体卡原生帧几何推算。
+        // 展开态：双槽几何推算铃声卡右槽；媒体卡 primary 交系统原生双槽布局，
+        // 不手动改写其 frame，避免干预媒体卡原生标签与收起布局。
         CGFloat rootW = root.bounds.size.width;
         CGFloat cardW = pri.frame.size.width;
         CGFloat cardH = pri.frame.size.height;
         CGFloat cardY = pri.frame.origin.y;
         CGFloat gap = RVExpandedGap;
         CGFloat leftInset = MAX(0.0, (rootW - 2.0 * cardW - gap) / 2.0);
-
-        CGRect priTarget = CGRectMake(leftInset, cardY, cardW, cardH);
-        if (!CGRectEqualToRect(pri.frame, priTarget)) pri.frame = priTarget;
 
         // 隐藏系统自带的第二条滑条，避免与铃声卡片重叠显示。
         if (sec) sec.hidden = YES;
@@ -424,6 +423,20 @@ static void RVSetFrameSnap(UIView *v, CGRect f) {
     }
 }
 
+// 预置"显示第二条滑条"门控：让系统首帧就按双槽布局算 primary 位置，
+// 避免展开瞬间 primary 从单卡居中补位到左列的二次 position 动画，带动喇叭 asset 跳动。
+static void RVPreferSecondarySlider(UIView *root) {
+    @try {
+        if (!root) return;
+        if ([root respondsToSelector:@selector(setShowSecondarySlider:)]) {
+            [root setShowSecondarySlider:YES];
+        } else {
+            [root setValue:@(YES) forKey:@"showSecondarySlider"];
+        }
+    } @catch (...) {
+    }
+}
+
 // 展开态：铃铛挂到外层 overlay 右卡上方，与系统喇叭同一行。
 // 真喇叭按非空标签识别并居中到左卡上方；不隐藏空路由占位，避免图标消失。
 static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
@@ -488,6 +501,9 @@ static void RVAttachRingerView(id vc) {
         UIView *root = [(UIViewController *)vc view];
         if (!root) return;
         if (![NSStringFromClass(root.class) isEqualToString:@"MRUVolumeView"]) return;
+
+        // 先预置双槽门控，让系统首帧按双槽布局，消除喇叭/卡片首帧补位跳动。
+        RVPreferSecondarySlider(root);
 
         MRUContinuousSliderView *pri = RVPrimarySlider(root);
         MRUContinuousSliderView *sec = RVSecondarySlider(root);
@@ -695,7 +711,7 @@ __attribute__((constructor)) static void RVInstall(void) {
             }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.2.1" forKey:@"version"];
+            [marker setObject:@"1.2.2" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }
