@@ -9,6 +9,8 @@
 @property (nonatomic, assign) CGPoint touchStart;
 @property (nonatomic, assign) NSTimeInterval touchStartTime;
 @property (nonatomic, assign) BOOL touchMoved;
+@property (nonatomic, strong) UISelectionFeedbackGenerator *feedback;
+@property (nonatomic, assign) NSInteger lastStep;
 @end
 
 @implementation RingVolumeRingerSliderView
@@ -26,10 +28,9 @@
     self.backgroundColor = [UIColor clearColor];
 
     _trackView = [[UIView alloc] init];
-    _trackView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
+    _trackView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.10];
     _trackView.clipsToBounds = YES;
-    _trackView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.30].CGColor;
-    _trackView.layer.borderWidth = 1.5;
+    _trackView.layer.borderWidth = 0.0;
     [self addSubview:_trackView];
 
     _fillView = [[UIView alloc] init];
@@ -94,7 +95,35 @@
     self.ringerValue = v;
     [self refreshFill];
     [self updateLabel];
+    [self fireHaptic];
     if (self.onVolumeChange) self.onVolumeChange(v);
+}
+
+// 按 5% 档位变化触发选择触感，避免每帧重发震动。
+- (void)fireHaptic {
+    @try {
+        NSInteger step = (NSInteger)roundf(self.ringerValue * 20.0);
+        if (step == self.lastStep) return;
+        self.lastStep = step;
+        if (!self.feedback) self.feedback = [[UISelectionFeedbackGenerator alloc] init];
+        [self.feedback selectionChanged];
+        [self.feedback prepare];
+    } @catch (...) {
+    }
+}
+
+// 从系统媒体卡背景（MTMaterialView）拷贝描边，保持两边边框一致。
+- (void)copyBorderFrom:(UIView *)source {
+    @try {
+        if (!source) return;
+        UIView *material = source;
+        for (UIView *s in source.subviews) {
+            if ([NSStringFromClass(s.class) isEqualToString:@"MTMaterialView"]) { material = s; break; }
+        }
+        _trackView.layer.borderWidth = material.layer.borderWidth;
+        _trackView.layer.borderColor = material.layer.borderColor;
+    } @catch (...) {
+    }
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -103,6 +132,12 @@
     self.touchStart = [t locationInView:self];
     self.touchStartTime = t.timestamp;
     self.touchMoved = NO;
+    self.lastStep = -1;
+    @try {
+        if (!self.feedback) self.feedback = [[UISelectionFeedbackGenerator alloc] init];
+        [self.feedback prepare];
+    } @catch (...) {
+    }
     [self applyValue:[self valueForY:self.touchStart.y inView:self]];
 }
 

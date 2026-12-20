@@ -110,20 +110,25 @@ static AVSystemController *RVAVSystemController(void) {
 
 static SBRingerControl *RVRingerControl(void) {
     @try {
+        // 路径一：SBRingerControl 自身单例。
         Class rcCls = objc_getClass("SBRingerControl");
         if (rcCls && [rcCls respondsToSelector:@selector(sharedInstance)]) {
             id rc = [rcCls sharedInstance];
             if (rc) return (SBRingerControl *)rc;
         }
+        // 路径二：SBVolumeControl 持有者经 KVC 取内部 ringerControl。
         Class vcCls = objc_getClass("SBVolumeControl");
         if (!vcCls || ![vcCls respondsToSelector:@selector(sharedInstance)]) return nil;
         id vc = [vcCls sharedInstance];
         if (!vc) return nil;
-        id rc = [vc valueForKey:@"ringerControl"];
-        return (SBRingerControl *)rc;
+        NSArray<NSString *> *keys = @[@"ringerControl", @"_ringerControl", @"ringer", @"_ringer"];
+        for (NSString *k in keys) {
+            id rc = [vc valueForKey:k];
+            if (rc) return (SBRingerControl *)rc;
+        }
     } @catch (...) {
-        return nil;
     }
+    return nil;
 }
 
 static float RVRingerVolume(void) {
@@ -153,22 +158,19 @@ static BOOL RVRingerMuted(void) {
     @try {
         SBRingerControl *rc = RVRingerControl();
         if (!rc) return NO;
-        // 多路径读取静音态：实例方法 / 属性 getter / KVC，避免单一选择器不响应导致恒为 NO。
-        if ([rc respondsToSelector:@selector(isRingerMuted)]) {
-            return [rc isRingerMuted];
+        // 实例方法优先：逐个尝试真实响应的选择器。
+        if ([rc respondsToSelector:@selector(isMuted)]) return [rc isMuted];
+        if ([rc respondsToSelector:@selector(isRingerMuted)]) return [rc isRingerMuted];
+        if ([rc respondsToSelector:@selector(ringerMuted)]) return [rc ringerMuted];
+        // KVC 兜底：属性 getter 未命中时回退到下划线 ivar（参考实现 ivar 为 _isMuted）。
+        NSArray<NSString *> *keys = @[@"isMuted", @"_isMuted", @"isRingerMuted", @"_isRingerMuted", @"ringerMuted", @"_ringerMuted"];
+        for (NSString *k in keys) {
+            @try {
+                id v = [rc valueForKey:k];
+                if (v) return [v boolValue];
+            } @catch (...) {
+            }
         }
-        if ([rc respondsToSelector:@selector(ringerMuted)]) {
-            return [rc ringerMuted];
-        }
-        if ([rc respondsToSelector:@selector(isMuted)]) {
-            return [rc isMuted];
-        }
-        id v = [rc valueForKey:@"ringerMuted"];
-        if (v) return [v boolValue];
-        v = [rc valueForKey:@"isRingerMuted"];
-        if (v) return [v boolValue];
-        v = [rc valueForKey:@"isMuted"];
-        if (v) return [v boolValue];
         return NO;
     } @catch (...) {
         return NO;
@@ -179,10 +181,13 @@ static void RVToggleMute(void) {
     @try {
         SBRingerControl *rc = RVRingerControl();
         if (!rc) return;
+        BOOL target = !RVRingerMuted();
         if ([rc respondsToSelector:@selector(toggleRingerMute)]) {
             [rc toggleRingerMute];
         } else if ([rc respondsToSelector:@selector(setRingerMuted:)]) {
-            [rc setRingerMuted:!RVRingerMuted()];
+            [rc setRingerMuted:target];
+        } else if ([rc respondsToSelector:@selector(setIsMuted:)]) {
+            [rc setValue:@(target) forKey:@"isMuted"];
         }
     } @catch (...) {
     }
@@ -350,6 +355,8 @@ static void RVAttachRingerView(id vc) {
         }
 
         RVLayoutRinger(root, rv);
+        MRUContinuousSliderView *pri = RVPrimarySlider(root);
+        if (pri) [rv copyBorderFrom:pri];
         RVLayoutHeader(root, rv);
         [rv setRingerVolume:RVRingerVolume() muted:RVRingerMuted()];
     } @catch (...) {
@@ -406,7 +413,7 @@ __attribute__((constructor)) static void RVInstall(void) {
         @try {
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.3.7" forKey:@"version"];
+            [marker setObject:@"1.3.8" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }

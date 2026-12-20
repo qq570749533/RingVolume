@@ -22,6 +22,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)setRingerVolume:(float)volume muted:(BOOL)muted;
 
+// 从系统媒体卡背景拷贝描边，保持两边边框一致。
+- (void)copyBorderFrom:(UIView *)source;
+
 @end
 
 NS_ASSUME_NONNULL_END

@@ -20,14 +20,15 @@ NS_ASSUME_NONNULL_BEGIN
 // SpringBoard 音量控制持有者，内部持有 SBRingerControl（ivar _ringerControl）。
 @interface SBVolumeControl : NSObject
 + (instancetype)sharedInstance;
+- (id)ringerControl;
 @end
 
 // 铃声静音控制。
 @interface SBRingerControl : NSObject
 + (instancetype)sharedInstance;
 @property (nonatomic, readonly) BOOL ringerMuted;
+@property (nonatomic, readonly) BOOL isMuted;
 - (BOOL)isRingerMuted;
-- (BOOL)isMuted;
 - (void)toggleRingerMute;
 - (void)setRingerMuted:(BOOL)muted;
 @end
