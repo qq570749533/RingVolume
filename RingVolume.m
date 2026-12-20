@@ -29,7 +29,6 @@ static __weak SBRingerControl *RVCapturedRinger = nil;
 // 最近一次挂载的铃声滑条与其内容视图，供背景布局回调再次重排头部。
 static __weak RingVolumeRingerSliderView *RVLastRv = nil;
 static __weak UIView *RVLastRoot = nil;
-static const CGFloat RVExpandedGap = 20.0;
 
 static MRUContinuousSliderView *RVSecondarySlider(UIView *root);
 static MRUContinuousSliderView *RVPrimarySlider(UIView *root);
@@ -80,18 +79,23 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
         // 描边对齐媒体卡：拷系统卡片自身层（0.5pt 白）边框到铃声卡背景层。
         [rv copyBorderFrom:pri];
 
-        // 展开态：双槽几何推算铃声卡右槽；媒体卡 primary 交系统原生双槽布局，
-        // 不手动改写其 frame，避免干预媒体卡原生标签与收起布局。
-        CGFloat rootW = root.bounds.size.width;
-        CGFloat cardW = pri.frame.size.width;
-        CGFloat cardH = pri.frame.size.height;
-        CGFloat cardY = pri.frame.origin.y;
-        CGFloat gap = RVExpandedGap;
-        CGFloat leftInset = MAX(0.0, (rootW - 2.0 * cardW - gap) / 2.0);
+        // 展开态：铃声卡直接对齐系统预留的第二条滑条原生右槽 frame（真机 (206,0,150,400)），
+        // 不自己按等宽/gap 推算，避免补位动画中 primary 帧未稳时算出偏左、偏低的错位矩形。
+        CGRect target;
+        BOOL haveSec = sec && sec.frame.size.width > 1.0 && sec.frame.size.height > 1.0;
+        if (haveSec) {
+            target = sec.frame;
+        } else {
+            CGFloat rootW = root.bounds.size.width;
+            CGFloat cardW = pri.frame.size.width;
+            CGFloat cardH = pri.frame.size.height;
+            CGFloat cardY = pri.frame.origin.y;
+            // 兜底：右槽右缘与 root 对齐（真机 sec x=rootW-cardW=206）。
+            target = CGRectMake(rootW - cardW, cardY, cardW, cardH);
+        }
 
         // 隐藏系统自带的第二条滑条，避免与铃声卡片重叠显示。
         if (sec) sec.hidden = YES;
-        CGRect target = CGRectMake(leftInset + cardW + gap, cardY, cardW, cardH);
 
         // 仅在槽位变化时重写 frame，避免拖动时每帧与系统布局打架造成晃动。
         rv.translatesAutoresizingMaskIntoConstraints = YES;
@@ -443,12 +447,8 @@ static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
         CGRect rightRect = [rv convertRect:rv.bounds toView:overlay];
         CGFloat rightCenterX = CGRectGetMidX(rightRect);
 
-        // 左卡（媒体）中心 X：按最终双槽几何直接算，不采用 pri 当前可能仍是系统居中的帧。
-        CGFloat rootW = root.bounds.size.width;
-        CGFloat cardW = pri.frame.size.width;
-        CGFloat leftInset = MAX(0.0, (rootW - 2.0 * cardW - RVExpandedGap) / 2.0);
-        CGRect priRel = CGRectMake(leftInset, pri.frame.origin.y, cardW, pri.frame.size.height);
-        CGRect priAbs = [root convertRect:priRel toView:overlay];
+        // 左卡（媒体）中心 X：直接用 primary 系统原生帧中心，不按等宽/gap 推算。
+        CGRect priAbs = [root convertRect:pri.frame toView:overlay];
         CGFloat leftCenterX = CGRectGetMidX(priAbs);
 
         // 取系统喇叭行的垂直中心作为铃铛对齐参考。
@@ -693,7 +693,7 @@ __attribute__((constructor)) static void RVInstall(void) {
             }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.2.3" forKey:@"version"];
+            [marker setObject:@"1.2.4" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }
