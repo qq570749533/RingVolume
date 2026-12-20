@@ -23,7 +23,7 @@
 
 #pragma mark - 常量
 
-static NSString *const RVRingerCategory = @"RingerVolume";
+static NSString *const RVRingerCategory = @"Ringtone";
 static NSString *const RVPrefsSuite = @"com.fan.ring";
 static const CGFloat RVSliderGap = 28.7;
 static const CGFloat RVExpandedGap = 20.0;
@@ -295,7 +295,7 @@ __attribute__((constructor)) static void RVInstall(void) {
         @try {
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.3.1" forKey:@"version"];
+            [marker setObject:@"1.3.2" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }

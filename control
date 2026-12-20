@@ -1,8 +1,8 @@
 Package: com.fan.ring
 Name: 铃声音量
-Version: 1.3.1
+Version: 1.3.2
 Architecture: iphoneos-arm64e
-Description: 铃声滑条：实心铃铛、标签带%并按阈值变色（>49% #99DDDD，≤49% #003500），隐藏冗余系统第二条滑条
+Description: 修复铃声滑条写不进音量（AVSystemController 分类改为 Ringtone）；实心铃铛、标签带%并按阈值变色
 Maintainer: qq570749533
 Author: qq570749533
 Section: Tweaks
