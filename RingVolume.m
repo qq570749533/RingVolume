@@ -429,7 +429,7 @@ static void RVPreferSecondarySlider(UIView *root) {
     @try {
         if (!root) return;
         if ([root respondsToSelector:@selector(setShowSecondarySlider:)]) {
-            [root setShowSecondarySlider:YES];
+            [(MRUVolumeView *)root setShowSecondarySlider:YES];
         } else {
             [root setValue:@(YES) forKey:@"showSecondarySlider"];
         }
