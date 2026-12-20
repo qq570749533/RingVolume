@@ -37,12 +37,12 @@
     [self addSubview:_glyphView];
 
     _percentLabel = [[UILabel alloc] init];
-    _percentLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightBold];
+    _percentLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightSemibold];
     _percentLabel.textColor = [UIColor whiteColor];
     _percentLabel.textAlignment = NSTextAlignmentCenter;
     [self addSubview:_percentLabel];
 
-    UIImage *bell = [UIImage systemImageNamed:@"bell"];
+    UIImage *bell = [UIImage systemImageNamed:@"bell.fill"];
     if (bell) _glyphView.image = bell;
 }
 
@@ -106,8 +106,8 @@
     self.ringerValue = MAX(0.0, MIN(1.0, volume));
     self.muted = muted;
 
-    NSString *name = muted ? @"bell.slash.fill" : @"bell";
-    UIImage *img = [UIImage systemImageNamed:name] ?: [UIImage systemImageNamed:@"bell"];
+    NSString *name = muted ? @"bell.slash.fill" : @"bell.fill";
+    UIImage *img = [UIImage systemImageNamed:name] ?: [UIImage systemImageNamed:@"bell.fill"];
     self.glyphView.image = img;
     self.glyphView.alpha = muted ? 0.4 : 1.0;
 
@@ -121,7 +121,13 @@
 }
 
 - (void)updateLabel {
-    self.percentLabel.text = [NSString stringWithFormat:@"%d", (int)roundf(self.ringerValue * 100.0)];
+    self.percentLabel.text = [NSString stringWithFormat:@"%d%%", (int)roundf(self.ringerValue * 100.0)];
+    // 数值大于 49%：#99DDDD；小于等于 49%：#003500。
+    if (self.ringerValue > 0.49) {
+        self.percentLabel.textColor = [UIColor colorWithRed:0.600 green:0.867 blue:0.867 alpha:1.0];
+    } else {
+        self.percentLabel.textColor = [UIColor colorWithRed:0.000 green:0.208 blue:0.000 alpha:1.0];
+    }
 }
 
 @end

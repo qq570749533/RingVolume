@@ -74,6 +74,8 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
             CGFloat leftInset = MAX(0.0, (rootW - 2.0 * cardW - gap) / 2.0);
 
             pri.frame = CGRectMake(leftInset, cardY, cardW, cardH);
+            // 隐藏系统自带的第二条滑条，避免与铃声卡片重叠显示。
+            if (sec) sec.hidden = YES;
             target = CGRectMake(leftInset + cardW + gap, cardY, cardW, cardH);
         } else if (sec && sec.frame.size.width > 1.0 && sec.frame.size.height > 1.0) {
             // 紧凑态：复制系统第二条槽位。
@@ -293,7 +295,7 @@ __attribute__((constructor)) static void RVInstall(void) {
         @try {
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.3.0" forKey:@"version"];
+            [marker setObject:@"1.3.1" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }
