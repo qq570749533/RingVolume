@@ -287,8 +287,35 @@ static NSArray<UIView *> *RVCollectDirect(UIView *parent, NSString *cls) {
     return a;
 }
 
+// 在子树内找一个文本非空的标签（用于识别真正的喇叭 asset，空路由占位标签高度为 0）。
+static BOOL RVHasNonEmptyLabel(UIView *view) {
+    @try {
+        NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:view];
+        while (stack.count > 0) {
+            UIView *v = [stack lastObject]; [stack removeLastObject];
+            if ([v isKindOfClass:[UILabel class]]) {
+                UILabel *lb = (UILabel *)v;
+                if (lb.text.length > 0) return YES;
+            }
+            for (UIView *s in v.subviews) [stack addObject:s];
+        }
+    } @catch (...) {
+    }
+    return NO;
+}
+
+// 识别真正的喇叭 asset：优先子树带非空标签者，兜底最左一个。
+static UIView *RVSpeakerAsset(UIView *bg) {
+    NSArray<UIView *> *assets = RVCollectDirect(bg, @"MRUOutputDeviceAssetView");
+    if (assets.count <= 1) return assets.firstObject;
+    for (UIView *a in assets) {
+        if (RVHasNonEmptyLabel(a)) return a;
+    }
+    return assets.firstObject;
+}
+
 // 展开态：铃铛挂到外层 overlay 右卡上方，与系统喇叭同一行。
-// 只读系统喇叭位置取 Y，不挪动、不隐藏任何系统 asset（避免和系统布局打架导致图标消失/乱跑）。
+// 真喇叭按非空标签识别并居中到左卡上方；不隐藏空路由占位，避免图标消失。
 static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
     @try {
         if (!rv.glyphView) return;
@@ -308,13 +335,23 @@ static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
         CGRect rightRect = [rv convertRect:rv.bounds toView:overlay];
         CGFloat rightCenterX = CGRectGetMidX(rightRect);
 
-        // 只读：取系统喇叭行的垂直中心作为铃铛对齐参考。
+        // 左卡（媒体）中心 X，用于把喇叭居中到左卡上方。
+        CGRect priAbs = [pri convertRect:pri.bounds toView:overlay];
+        CGFloat leftCenterX = CGRectGetMidX(priAbs);
+
+        // 取系统喇叭行的垂直中心作为铃铛对齐参考。
         CGFloat iconCenterY = 165.0;
         UIView *bg = RVFindView(overlay, @"MRUVolumeBackgroundView");
-        NSArray<UIView *> *assets = RVCollectDirect(bg, @"MRUOutputDeviceAssetView");
-        if (assets.count >= 1) {
-            CGRect spAbs = [assets[0] convertRect:assets[0].bounds toView:overlay];
+        UIView *speaker = RVSpeakerAsset(bg);
+        if (speaker) {
+            CGRect spAbs = [speaker convertRect:speaker.bounds toView:overlay];
             iconCenterY = CGRectGetMidY(spAbs);
+
+            // 把真喇叭水平居中到左卡上方（bg 坐标系）；不隐藏任何空路由。
+            CGPoint target = [overlay convertPoint:CGPointMake(leftCenterX, 0) toView:bg];
+            CGRect sf = speaker.frame;
+            sf.origin.x = target.x - sf.size.width / 2.0;
+            speaker.frame = sf;
         }
 
         // 铃铛挂到外层 overlay，右卡上方，与喇叭同一行。
@@ -412,7 +449,7 @@ __attribute__((constructor)) static void RVInstall(void) {
         @try {
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.3.9" forKey:@"version"];
+            [marker setObject:@"1.4.0" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }

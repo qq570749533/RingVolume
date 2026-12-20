@@ -30,8 +30,9 @@
     _trackView = [[UIView alloc] init];
     _trackView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.10];
     _trackView.clipsToBounds = YES;
-    _trackView.layer.borderWidth = 1.0;
-    _trackView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.22].CGColor;
+    // 对齐系统媒体卡内层 MTMaterialView：0.4pt 白 alpha 0.10。
+    _trackView.layer.borderWidth = 0.4;
+    _trackView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.10].CGColor;
     [self addSubview:_trackView];
 
     _fillView = [[UIView alloc] init];
@@ -113,19 +114,24 @@
     }
 }
 
-// 从系统媒体卡背景拷贝描边：先看滑条自身层，再看背景 MTMaterialView 层；
-// 仅在源边框宽度 > 0 时覆盖，否则保留默认细描边。
+// 递归查找边框最宽的 MTMaterialView，拷贝其边框宽度/颜色/圆角对齐媒体卡。
 - (void)copyBorderFrom:(UIView *)source {
     @try {
         if (!source) return;
-        UIView *material = source;
-        for (UIView *s in source.subviews) {
-            if ([NSStringFromClass(s.class) isEqualToString:@"MTMaterialView"]) { material = s; break; }
+        UIView *best = nil;
+        CGFloat bestW = 0.0;
+        NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:source];
+        while (stack.count > 0) {
+            UIView *v = [stack lastObject]; [stack removeLastObject];
+            if ([NSStringFromClass(v.class) isEqualToString:@"MTMaterialView"] && v.layer.borderWidth > bestW) {
+                best = v; bestW = v.layer.borderWidth;
+            }
+            for (UIView *s in v.subviews) [stack addObject:s];
         }
-        CALayer *cand = material.layer.borderWidth > 0 ? material.layer : source.layer;
-        if (cand.borderWidth > 0) {
-            _trackView.layer.borderWidth = cand.borderWidth;
-            _trackView.layer.borderColor = cand.borderColor;
+        if (best) {
+            _trackView.layer.borderWidth = best.layer.borderWidth;
+            _trackView.layer.borderColor = best.layer.borderColor;
+            _trackView.layer.cornerRadius = best.layer.cornerRadius;
         }
     } @catch (...) {
     }
