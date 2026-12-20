@@ -14,7 +14,7 @@
 //   2. 安全 swizzle：生命周期方法若由基类继承，先在目标类上 class_addMethod，
 //      不改动 UIViewController 基类方法实现（防止 hook 泄漏到所有控制器）。
 //   3. 去重以视图自身为准：root.subviews 内已有本类实例就复用，不再新增。
-//   4. 布局走 Auto Layout，锚定可见媒体条：同高、同宽、右侧留间距。
+//   4. 布局按 frame 直接复制系统第二条滑条槽位（secondary）；零尺寸时退回 primary 右侧。
 //   5. 所有私有类 / KVC / UI 调用 @try/@catch 兜底，异常不逃逸进 hook 生命周期。
 
 #import "RingVolumePrivate.h"
@@ -119,14 +119,10 @@ static RingVolumeRingerSliderView *RVExistingRinger(UIView *root) {
     return nil;
 }
 
-// 取可见的媒体滑条 primary（铃声滑条统一锚定它：同高、同宽、排在右侧）。
-static MRUContinuousSliderView *RVAnchorSlider(UIView *root) {
+// 取系统预留的第二条滑条 secondary；缺失/零尺寸时取媒体条 primary。
+static MRUContinuousSliderView *RVSecondarySlider(UIView *root) {
     @try {
         MRUVolumeView *mv = (MRUVolumeView *)root;
-        if ([mv respondsToSelector:@selector(primarySlider)]) {
-            id pri = [mv primarySlider];
-            if (pri) return (MRUContinuousSliderView *)pri;
-        }
         if ([mv respondsToSelector:@selector(secondarySlider)]) {
             id sec = [mv secondarySlider];
             if (sec) return (MRUContinuousSliderView *)sec;
@@ -136,21 +132,39 @@ static MRUContinuousSliderView *RVAnchorSlider(UIView *root) {
     return nil;
 }
 
+static MRUContinuousSliderView *RVPrimarySlider(UIView *root) {
+    @try {
+        MRUVolumeView *mv = (MRUVolumeView *)root;
+        if ([mv respondsToSelector:@selector(primarySlider)]) {
+            id pri = [mv primarySlider];
+            if (pri) return (MRUContinuousSliderView *)pri;
+        }
+    } @catch (...) {
+    }
+    return nil;
+}
+
 static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
     @try {
-        MRUContinuousSliderView *anchor = RVAnchorSlider(root);
-        if (!anchor) return;
+        MRUContinuousSliderView *sec = RVSecondarySlider(root);
+        MRUContinuousSliderView *pri = RVPrimarySlider(root);
 
-        // 先清掉旧约束，改用 Auto Layout 锚定媒体条。
-        rv.translatesAutoresizingMaskIntoConstraints = NO;
+        CGRect target;
+        BOOL useSecondary = (sec && sec.frame.size.width > 1.0 && sec.frame.size.height > 1.0);
+        if (useSecondary) {
+            // 直接复制系统第二条槽位：展开态 (206,0,150,400)，紧凑态 (105.7,0,77,170)。
+            target = sec.frame;
+        } else if (pri) {
+            target = CGRectMake(pri.frame.origin.x + pri.frame.size.width + RVSliderGap,
+                                pri.frame.origin.y, pri.frame.size.width, pri.frame.size.height);
+        } else {
+            return;
+        }
+
+        // 用 frame 算术，避免约束解析时序导致的偏移；每次布局都按最新槽位校正。
+        rv.translatesAutoresizingMaskIntoConstraints = YES;
         [NSLayoutConstraint deactivateConstraints:rv.constraints];
-
-        NSMutableArray<NSLayoutConstraint *> *cs = [NSMutableArray array];
-        [cs addObject:[rv.topAnchor constraintEqualToAnchor:anchor.topAnchor]];
-        [cs addObject:[rv.bottomAnchor constraintEqualToAnchor:anchor.bottomAnchor]];
-        [cs addObject:[rv.widthAnchor constraintEqualToAnchor:anchor.widthAnchor]];
-        [cs addObject:[rv.leadingAnchor constraintEqualToAnchor:anchor.trailingAnchor constant:RVSliderGap]];
-        [NSLayoutConstraint activateConstraints:cs];
+        rv.frame = target;
     } @catch (...) {
     }
 }
@@ -165,8 +179,7 @@ static void RVAttachRingerView(id vc) {
 
         RingVolumeRingerSliderView *rv = RVExistingRinger(root);
         if (!rv) {
-            MRUContinuousSliderView *anchor = RVAnchorSlider(root);
-            if (!anchor) return;
+            if (!RVSecondarySlider(root) && !RVPrimarySlider(root)) return;
 
             rv = [[RingVolumeRingerSliderView alloc] init];
 
@@ -239,7 +252,7 @@ __attribute__((constructor)) static void RVInstall(void) {
         @try {
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.2.2" forKey:@"version"];
+            [marker setObject:@"1.2.3" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }
