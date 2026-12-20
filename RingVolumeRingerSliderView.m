@@ -1,9 +1,8 @@
 #import "RingVolumeRingerSliderView.h"
-#import <objc/runtime.h>
 
 @interface RingVolumeRingerSliderView ()
-@property (nonatomic, strong) UIView *fillClip;       // 填充裁剪容器（按填充高度裁剪）
-@property (nonatomic, strong) UIView *fillMaterial;   // 底部填充色块
+@property (nonatomic, strong) UIView *trackView;
+@property (nonatomic, strong) UIView *fillView;
 @property (nonatomic, readwrite) UIImageView *glyphView;
 @property (nonatomic, strong) UILabel *percentLabel;
 @property (nonatomic, assign) BOOL muted;
@@ -26,16 +25,19 @@
 
 - (void)buildSubviews {
     self.clipsToBounds = YES;
-    // 卡片背景：淡白透纯色，不用系统毛玻璃材质。
-    self.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.10];
+    self.backgroundColor = [UIColor clearColor];
 
-    // 填充容器：按当前填充高度裁剪；内部为纯色填充块。
-    _fillClip = [[UIView alloc] init];
-    _fillClip.clipsToBounds = YES;
-    _fillMaterial = [[UIView alloc] init];
-    _fillMaterial.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.85];
-    [_fillClip addSubview:_fillMaterial];
-    [self addSubview:_fillClip];
+    _trackView = [[UIView alloc] init];
+    _trackView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.10];
+    _trackView.clipsToBounds = YES;
+    // 对齐系统媒体卡滑条自身层：0.5pt 白（可见卡片描边）。
+    _trackView.layer.borderWidth = 0.5;
+    _trackView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:1.0].CGColor;
+    [self addSubview:_trackView];
+
+    _fillView = [[UIView alloc] init];
+    _fillView.backgroundColor = [UIColor whiteColor];
+    [_trackView addSubview:_fillView];
 
     _glyphView = [[UIImageView alloc] init];
     _glyphView.contentMode = UIViewContentModeScaleAspectFit;
@@ -68,10 +70,13 @@
     self.layer.cornerRadius = R;
     self.layer.masksToBounds = YES;
 
+    _trackView.frame = b;
+    _trackView.layer.cornerRadius = R;
+    _trackView.layer.masksToBounds = YES;
+
     CGFloat h = b.size.height;
     CGFloat fillH = h * MAX(0.0, MIN(1.0, self.ringerValue));
-    _fillClip.frame = CGRectMake(0.0, h - fillH, b.size.width, fillH);
-    _fillMaterial.frame = _fillClip.bounds;
+    _fillView.frame = CGRectMake(0.0, h - fillH, b.size.width, fillH);
 
     // 铃铛若已被挂到外层头部行，则不在卡片内重新定位。
     if (self.glyphView.superview == self) {
@@ -118,9 +123,27 @@
     }
 }
 
-// 描边不再自建：沿用系统媒体卡观感，此处保留接口以兼容主插件调用。
+// 扫描滑条自身层与各 MTMaterialView 层，取边框最宽者（系统卡片可见描边在滑条自身层 0.5pt）。
 - (void)copyBorderFrom:(UIView *)source {
-    (void)source;
+    @try {
+        if (!source) return;
+        CALayer *best = source.layer;
+        CGFloat bestW = source.layer.borderWidth;
+        NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:source];
+        while (stack.count > 0) {
+            UIView *v = [stack lastObject]; [stack removeLastObject];
+            if ([NSStringFromClass(v.class) isEqualToString:@"MTMaterialView"] && v.layer.borderWidth > bestW) {
+                best = v.layer; bestW = v.layer.borderWidth;
+            }
+            for (UIView *s in v.subviews) [stack addObject:s];
+        }
+        if (best && bestW > 0.0) {
+            _trackView.layer.borderWidth = best.borderWidth;
+            _trackView.layer.borderColor = best.borderColor;
+            _trackView.layer.cornerRadius = best.cornerRadius;
+        }
+    } @catch (...) {
+    }
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {

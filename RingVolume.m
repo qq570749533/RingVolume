@@ -71,6 +71,7 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
         if (!expanded) {
             // 紧凑态（收起的控制中心）：铃声卡不显示，避免第二条卡片被挤到屏幕边缘露出一截。
             rv.hidden = YES;
+            if (sec) sec.hidden = YES;
             return;
         }
         rv.hidden = NO;
@@ -93,7 +94,7 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
         rv.translatesAutoresizingMaskIntoConstraints = YES;
         if (!CGRectEqualToRect(rv.frame, target)) {
             [NSLayoutConstraint deactivateConstraints:rv.constraints];
-            rv.frame = target;
+            RVSetFrameSnap(rv, target);
         }
     } @catch (...) {
     }
@@ -403,6 +404,35 @@ static void RVDetachFromLayout(UIView *v) {
     }
 }
 
+// 直接写 frame 并禁用隐式/展开动画：布局回调常处于系统展开动画块内，
+// 普通 frame 赋值会被上下文动画带动，导致图标/卡片从中间滑到左/右槽位（肉眼即跳动）。
+// 不解除任何系统约束，仅去掉本次位置变化的隐式动画与已排队动画。
+static void RVSetFrameSnap(UIView *v, CGRect f) {
+    @try {
+        if (!v) return;
+        [v.layer removeAllAnimations];
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        v.frame = f;
+        [CATransaction commit];
+    } @catch (...) {
+    }
+}
+
+// 开门控让系统首帧即按双槽布局，避免先按单卡居中、展开后再补位到左槽。
+// setter 缺失时兜底 KVC 写 ivar。
+static void RVPreferSecondarySlider(id root) {
+    @try {
+        if (!root) return;
+        if ([root respondsToSelector:@selector(setShowSecondarySlider:)]) {
+            [root setShowSecondarySlider:YES];
+        } else {
+            [root setValue:@(YES) forKey:@"showSecondarySlider"];
+        }
+    } @catch (...) {
+    }
+}
+
 // 展开态：铃铛挂到外层 overlay 右卡上方，与系统喇叭同一行。
 // 真喇叭按非空标签识别并居中到左卡上方；不隐藏空路由占位，避免图标消失。
 static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
@@ -424,8 +454,12 @@ static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
         CGRect rightRect = [rv convertRect:rv.bounds toView:overlay];
         CGFloat rightCenterX = CGRectGetMidX(rightRect);
 
-        // 左卡（媒体）中心 X，用于把喇叭居中到左卡上方。
-        CGRect priAbs = [pri convertRect:pri.bounds toView:overlay];
+        // 左卡（媒体）中心 X：按最终双槽几何直接算，不采用 pri 当前可能仍是系统居中的帧。
+        CGFloat rootW = root.bounds.size.width;
+        CGFloat cardW = pri.frame.size.width;
+        CGFloat leftInset = MAX(0.0, (rootW - 2.0 * cardW - RVExpandedGap) / 2.0);
+        CGRect priRel = CGRectMake(leftInset, pri.frame.origin.y, cardW, pri.frame.size.height);
+        CGRect priAbs = [root convertRect:priRel toView:overlay];
         CGFloat leftCenterX = CGRectGetMidX(priAbs);
 
         // 取系统喇叭行的垂直中心作为铃铛对齐参考。
@@ -441,14 +475,14 @@ static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
             CGPoint target = [overlay convertPoint:CGPointMake(leftCenterX, 0) toView:bg];
             CGRect sf = speaker.frame;
             sf.origin.x = target.x - sf.size.width / 2.0;
-            speaker.frame = sf;
+            RVSetFrameSnap(speaker, sf);
         }
 
         // 铃铛挂到外层 overlay，右卡上方，与喇叭同一行。
         if (rv.glyphView.superview != overlay) {
             [overlay addSubview:rv.glyphView];
         }
-        rv.glyphView.frame = CGRectMake(rightCenterX - 18.0, iconCenterY - 18.0, 36.0, 36.0);
+        RVSetFrameSnap(rv.glyphView, CGRectMake(rightCenterX - 18.0, iconCenterY - 18.0, 36.0, 36.0));
     } @catch (...) {
     }
 }
@@ -464,10 +498,8 @@ static void RVAttachRingerView(id vc) {
         if (!root) return;
         if (![NSStringFromClass(root.class) isEqualToString:@"MRUVolumeView"]) return;
 
-        // 门控在展开动画开始前就置位（紧凑态也预置），避免首帧按单卡居中、第二帧再补位到左槽。
-        if ([root respondsToSelector:@selector(setShowSecondarySlider:)]) {
-            [(MRUVolumeView *)root setShowSecondarySlider:YES];
-        }
+        // 开门控让系统首帧即按双槽布局，避免首帧单卡居中、展开后再补位到左槽。
+        RVPreferSecondarySlider(root);
 
         MRUContinuousSliderView *pri = RVPrimarySlider(root);
         MRUContinuousSliderView *sec = RVSecondarySlider(root);
@@ -676,7 +708,7 @@ __attribute__((constructor)) static void RVInstall(void) {
             }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.7.0" forKey:@"version"];
+            [marker setObject:@"1.0.1" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }
