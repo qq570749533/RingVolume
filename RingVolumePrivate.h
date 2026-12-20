@@ -57,7 +57,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) MRUContinuousSliderView *primarySlider;
 @property (nonatomic, readonly) MRUContinuousSliderView *secondarySlider;
 @property (nonatomic, readonly) BOOL isExpanded;
-- (void)setShowSecondarySlider:(BOOL)show;
 @end
 
 // MediaControls 音量模块控制器（16.5 内部类，按名解析）。

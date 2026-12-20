@@ -35,7 +35,6 @@ static MRUContinuousSliderView *RVSecondarySlider(UIView *root);
 static MRUContinuousSliderView *RVPrimarySlider(UIView *root);
 static void RVInstallRingerHooks(void);
 static void RVSetFrameSnap(UIView *v, CGRect f);
-static void RVPreferSecondarySlider(id root);
 
 // 读取系统滑条圆角（continuousSliderCornerRadius），缺失返回 0。
 static CGFloat RVSliderCornerRadius(id slider) {
@@ -407,7 +406,7 @@ static void RVDetachFromLayout(UIView *v) {
 }
 
 // 直接写 frame 并禁用隐式/展开动画：布局回调常处于系统展开动画块内，
-// 普通 frame 赋值会被上下文动画带动，导致图标/卡片从中间滑到左/右槽位（肉眼即跳动）。
+// 普通 frame 赋值会被上下文动画带动，导致图标从中间滑到左/右槽位。
 // 不解除任何系统约束，仅去掉本次位置变化的隐式动画与已排队动画。
 static void RVSetFrameSnap(UIView *v, CGRect f) {
     @try {
@@ -417,20 +416,6 @@ static void RVSetFrameSnap(UIView *v, CGRect f) {
         [CATransaction setDisableActions:YES];
         v.frame = f;
         [CATransaction commit];
-    } @catch (...) {
-    }
-}
-
-// 开门控让系统首帧即按双槽布局，避免先按单卡居中、展开后再补位到左槽。
-// setter 缺失时兜底 KVC 写 ivar。
-static void RVPreferSecondarySlider(id root) {
-    @try {
-        if (!root) return;
-        if ([root respondsToSelector:@selector(setShowSecondarySlider:)]) {
-            [root setShowSecondarySlider:YES];
-        } else {
-            [root setValue:@(YES) forKey:@"showSecondarySlider"];
-        }
     } @catch (...) {
     }
 }
@@ -500,9 +485,6 @@ static void RVAttachRingerView(id vc) {
         if (!root) return;
         if (![NSStringFromClass(root.class) isEqualToString:@"MRUVolumeView"]) return;
 
-        // 开门控让系统首帧即按双槽布局，避免首帧单卡居中、展开后再补位到左槽。
-        RVPreferSecondarySlider(root);
-
         MRUContinuousSliderView *pri = RVPrimarySlider(root);
         MRUContinuousSliderView *sec = RVSecondarySlider(root);
         RingVolumeRingerSliderView *rv = RVExistingRinger(root);
@@ -534,7 +516,6 @@ static void RVAttachRingerView(id vc) {
         float volume = RVRingerVolume();
 
         RVLayoutRinger(root, rv);
-        if (pri) [rv copyBorderFrom:pri];
         RVLayoutHeader(root, rv);
         [rv setRingerVolume:volume muted:muted];
 
@@ -710,7 +691,7 @@ __attribute__((constructor)) static void RVInstall(void) {
             }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.0.1" forKey:@"version"];
+            [marker setObject:@"1.0.2" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }

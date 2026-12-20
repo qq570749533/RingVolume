@@ -4,7 +4,6 @@
 @property (nonatomic, strong) UIView *trackView;
 @property (nonatomic, strong) UIView *fillView;
 @property (nonatomic, readwrite) UIImageView *glyphView;
-@property (nonatomic, strong) UILabel *percentLabel;
 @property (nonatomic, assign) BOOL muted;
 @property (nonatomic, assign) CGPoint touchStart;
 @property (nonatomic, assign) NSTimeInterval touchStartTime;
@@ -27,16 +26,14 @@
     self.clipsToBounds = YES;
     self.backgroundColor = [UIColor clearColor];
 
+    // 轨道：透明底、无描边；仅保留底部填充作为音量指示。
     _trackView = [[UIView alloc] init];
-    _trackView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.10];
+    _trackView.backgroundColor = [UIColor clearColor];
     _trackView.clipsToBounds = YES;
-    // 对齐系统媒体卡滑条自身层：0.5pt 白（可见卡片描边）。
-    _trackView.layer.borderWidth = 0.5;
-    _trackView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:1.0].CGColor;
     [self addSubview:_trackView];
 
     _fillView = [[UIView alloc] init];
-    _fillView.backgroundColor = [UIColor whiteColor];
+    _fillView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.85];
     [_trackView addSubview:_fillView];
 
     _glyphView = [[UIImageView alloc] init];
@@ -44,18 +41,12 @@
     _glyphView.tintColor = [UIColor whiteColor];
     [self addSubview:_glyphView];
 
-    _percentLabel = [[UILabel alloc] init];
-    _percentLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightSemibold];
-    _percentLabel.textColor = [UIColor whiteColor];
-    _percentLabel.textAlignment = NSTextAlignmentCenter;
-    [self addSubview:_percentLabel];
-
     UIImage *bell = [UIImage systemImageNamed:@"bell.fill"];
     if (bell) _glyphView.image = bell;
 }
 
 - (void)setupGestures {
-    // 参考插件同款：直接覆写 touches*，不依赖手势识别器，避免被系统滑条拦截。
+    // 直接覆写 touches*，不依赖手势识别器，避免被系统滑条拦截。
     self.userInteractionEnabled = YES;
     self.multipleTouchEnabled = NO;
 }
@@ -64,7 +55,6 @@
     [super layoutSubviews];
     CGRect b = self.bounds;
 
-    // 圆角：优先外部传入（对齐系统 continuousSliderCornerRadius），否则按短边比例。
     CGFloat R = self.cornerRadius;
     if (R <= 0.0) R = MIN(b.size.width, b.size.height) * 0.11;
     self.layer.cornerRadius = R;
@@ -82,7 +72,6 @@
     if (self.glyphView.superview == self) {
         _glyphView.frame = CGRectMake((b.size.width - 34.0) / 2.0, 24.0, 34.0, 34.0);
     }
-    _percentLabel.frame = CGRectMake(0.0, (h - 18.0) / 2.0, b.size.width, 18.0);
 }
 
 #pragma mark - 触控（touches 直接处理）
@@ -104,7 +93,6 @@
     }
 
     [self refreshFill];
-    [self updateLabel];
     [self refreshGlyph];
     [self fireHaptic];
     if (self.onVolumeChange) self.onVolumeChange(v);
@@ -119,29 +107,6 @@
         if (!self.feedback) self.feedback = [[UISelectionFeedbackGenerator alloc] init];
         [self.feedback selectionChanged];
         [self.feedback prepare];
-    } @catch (...) {
-    }
-}
-
-// 扫描滑条自身层与各 MTMaterialView 层，取边框最宽者（系统卡片可见描边在滑条自身层 0.5pt）。
-- (void)copyBorderFrom:(UIView *)source {
-    @try {
-        if (!source) return;
-        CALayer *best = source.layer;
-        CGFloat bestW = source.layer.borderWidth;
-        NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:source];
-        while (stack.count > 0) {
-            UIView *v = [stack lastObject]; [stack removeLastObject];
-            if ([NSStringFromClass(v.class) isEqualToString:@"MTMaterialView"] && v.layer.borderWidth > bestW) {
-                best = v.layer; bestW = v.layer.borderWidth;
-            }
-            for (UIView *s in v.subviews) [stack addObject:s];
-        }
-        if (best && bestW > 0.0) {
-            _trackView.layer.borderWidth = best.borderWidth;
-            _trackView.layer.borderColor = best.borderColor;
-            _trackView.layer.cornerRadius = best.cornerRadius;
-        }
     } @catch (...) {
     }
 }
@@ -190,7 +155,6 @@
 
     [self refreshGlyph];
     [self refreshFill];
-    [self updateLabel];
     [self setNeedsLayout];
 }
 
@@ -203,16 +167,6 @@
 
 - (void)refreshFill {
     [self setNeedsLayout];
-}
-
-- (void)updateLabel {
-    self.percentLabel.text = [NSString stringWithFormat:@"%d%%", (int)roundf(self.ringerValue * 100.0)];
-    // 数值大于 49%：#99DDDD；小于等于 49%：#003500。
-    if (self.ringerValue > 0.49) {
-        self.percentLabel.textColor = [UIColor colorWithRed:0.600 green:0.867 blue:0.867 alpha:1.0];
-    } else {
-        self.percentLabel.textColor = [UIColor colorWithRed:0.000 green:0.208 blue:0.000 alpha:1.0];
-    }
 }
 
 @end

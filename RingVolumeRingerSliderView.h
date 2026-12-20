@@ -1,4 +1,4 @@
-// RingVolumeRingerSliderView —— 铃声音量竖向滑条：圆角轨道 + 底部填充 + 铃铛图标 + 百分比。
+// RingVolumeRingerSliderView —— 铃声音量竖向滑条：底部填充 + 铃铛图标。
 
 #import <UIKit/UIKit.h>
 
@@ -23,9 +23,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) UIImageView *glyphView;
 
 - (void)setRingerVolume:(float)volume muted:(BOOL)muted;
-
-// 从系统媒体卡背景拷贝描边，保持两边边框一致。
-- (void)copyBorderFrom:(UIView *)source;
 
 @end
 
