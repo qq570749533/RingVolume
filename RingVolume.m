@@ -79,18 +79,26 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
         // 描边对齐媒体卡：拷系统卡片自身层（0.5pt 白）边框到铃声卡背景层。
         [rv copyBorderFrom:pri];
 
-        // 展开态：铃声卡直接对齐系统预留的第二条滑条原生右槽 frame（真机 (206,0,150,400)），
-        // 不自己按等宽/gap 推算，避免补位动画中 primary 帧未稳时算出偏左、偏低的错位矩形。
+        CGFloat cardW = pri.frame.size.width;
+        CGFloat cardH = pri.frame.size.height;
+        CGFloat cardY = pri.frame.origin.y;
+
+        // 系统单卡模型会把媒体卡居中到 x=103（真机日志实证），与右槽铃声卡重叠。
+        // 展开态直接把媒体卡写回左槽 x=0（真机左槽 (0,0,150,400)）；不解绑约束、
+        // 不碰门控，紧凑态不改动 pri，收起态由系统自行恢复。
+        CGRect priTarget = CGRectMake(0.0, cardY, cardW, cardH);
+        if (!CGRectEqualToRect(pri.frame, priTarget)) {
+            RVSetFrameSnap(pri, priTarget);
+        }
+
+        // 铃声卡直接对齐系统预留的第二条滑条原生右槽 frame（真机 (206,0,150,400)），
+        // sec 不可用时兜底右缘对齐 root。
         CGRect target;
         BOOL haveSec = sec && sec.frame.size.width > 1.0 && sec.frame.size.height > 1.0;
         if (haveSec) {
             target = sec.frame;
         } else {
             CGFloat rootW = root.bounds.size.width;
-            CGFloat cardW = pri.frame.size.width;
-            CGFloat cardH = pri.frame.size.height;
-            CGFloat cardY = pri.frame.origin.y;
-            // 兜底：右槽右缘与 root 对齐（真机 sec x=rootW-cardW=206）。
             target = CGRectMake(rootW - cardW, cardY, cardW, cardH);
         }
 
@@ -693,7 +701,7 @@ __attribute__((constructor)) static void RVInstall(void) {
             }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.2.4" forKey:@"version"];
+            [marker setObject:@"1.2.5" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }
