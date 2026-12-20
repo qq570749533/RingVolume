@@ -34,9 +34,6 @@ static const CGFloat RVExpandedGap = 20.0;
 static MRUContinuousSliderView *RVSecondarySlider(UIView *root);
 static MRUContinuousSliderView *RVPrimarySlider(UIView *root);
 static void RVInstallRingerHooks(void);
-static void RVSetFrameSnap(UIView *v, CGRect f);
-static void RVStripAnimations(UIView *v);
-static void RVDetachFromLayout(UIView *v);
 
 // 读取系统滑条圆角（continuousSliderCornerRadius），缺失返回 0。
 static CGFloat RVSliderCornerRadius(id slider) {
@@ -78,14 +75,6 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
         }
         rv.hidden = NO;
 
-        // 媒体条/第二条滑条解绑系统约束，避免系统布局每趟把卡片拉回它自己的居中槽位；
-        // 同时剥除系统展开动画，定位完全交给 frame 接管。
-        RVDetachFromLayout(pri);
-        if (sec) RVDetachFromLayout(sec);
-        RVStripAnimations(pri);
-        if (sec) RVStripAnimations(sec);
-        RVStripAnimations(rv);
-
         // 展开态：两条等宽卡片在容器内居中并排，媒体条左移到左槽、铃声条占右槽。
         CGFloat rootW = root.bounds.size.width;
         CGFloat cardW = pri.frame.size.width;
@@ -95,7 +84,7 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
         CGFloat leftInset = MAX(0.0, (rootW - 2.0 * cardW - gap) / 2.0);
 
         CGRect priTarget = CGRectMake(leftInset, cardY, cardW, cardH);
-        if (!CGRectEqualToRect(pri.frame, priTarget)) RVSetFrameSnap(pri, priTarget);
+        if (!CGRectEqualToRect(pri.frame, priTarget)) pri.frame = priTarget;
         // 隐藏系统自带的第二条滑条，避免与铃声卡片重叠显示。
         if (sec) sec.hidden = YES;
         CGRect target = CGRectMake(leftInset + cardW + gap, cardY, cardW, cardH);
@@ -104,7 +93,7 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
         rv.translatesAutoresizingMaskIntoConstraints = YES;
         if (!CGRectEqualToRect(rv.frame, target)) {
             [NSLayoutConstraint deactivateConstraints:rv.constraints];
-            RVSetFrameSnap(rv, target);
+            rv.frame = target;
         }
     } @catch (...) {
     }
@@ -391,31 +380,6 @@ static UIView *RVSpeakerAsset(UIView *bg) {
     return assets.firstObject;
 }
 
-// 关闭隐式/动画并直接写 frame：布局回调常处于系统展开动画块内，
-// 普通 frame 赋值会被上下文动画带动，导致图标从中间滑到左/右槽位。
-static void RVSetFrameSnap(UIView *v, CGRect f) {
-    @try {
-        if (!v) return;
-        [v.layer removeAllAnimations];
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        v.frame = f;
-        [CATransaction commit];
-    } @catch (...) {
-    }
-}
-
-// 递归剥除视图子树上的系统展开动画（位置/bounds 显式 CAAnimation），
-// 避免在播动画的 presentation 层把卡片/图标留在系统居中位置。
-static void RVStripAnimations(UIView *v) {
-    @try {
-        if (!v) return;
-        [v.layer removeAllAnimations];
-        for (UIView *s in v.subviews) RVStripAnimations(s);
-    } @catch (...) {
-    }
-}
-
 // 解除视图在自身及整条祖先链上的 Auto Layout 约束，改由 frame 定位，避免系统布局回弹。
 // 系统约束可能装在非父视图的祖先上，逐级向上遍历引用该视图的约束；解绑一次即可，
 // 后续布局由 frame 写入接管，无需每帧重复遍历约束。
@@ -460,18 +424,13 @@ static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
         CGRect rightRect = [rv convertRect:rv.bounds toView:overlay];
         CGFloat rightCenterX = CGRectGetMidX(rightRect);
 
-        // 左卡（媒体）中心 X，按最终几何直接算，不采用 pri 当前可能仍是系统居中的帧。
-        CGFloat rootW = root.bounds.size.width;
-        CGFloat cardW = pri.frame.size.width;
-        CGFloat leftInset = MAX(0.0, (rootW - 2.0 * cardW - RVExpandedGap) / 2.0);
-        CGRect priRel = CGRectMake(leftInset, pri.frame.origin.y, cardW, pri.frame.size.height);
-        CGRect priAbs = [root convertRect:priRel toView:overlay];
+        // 左卡（媒体）中心 X，用于把喇叭居中到左卡上方。
+        CGRect priAbs = [pri convertRect:pri.bounds toView:overlay];
         CGFloat leftCenterX = CGRectGetMidX(priAbs);
 
         // 取系统喇叭行的垂直中心作为铃铛对齐参考。
         CGFloat iconCenterY = 165.0;
         UIView *bg = RVFindView(overlay, @"MRUVolumeBackgroundView");
-        if (bg) RVStripAnimations(bg);
         UIView *speaker = RVSpeakerAsset(bg);
         if (speaker) {
             CGRect spAbs = [speaker convertRect:speaker.bounds toView:overlay];
@@ -479,18 +438,17 @@ static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
 
             // 解除真喇叭的系统约束、交由 frame 定位；不隐藏任何空路由。
             RVDetachFromLayout(speaker);
-            RVStripAnimations(speaker);
             CGPoint target = [overlay convertPoint:CGPointMake(leftCenterX, 0) toView:bg];
             CGRect sf = speaker.frame;
             sf.origin.x = target.x - sf.size.width / 2.0;
-            RVSetFrameSnap(speaker, sf);
+            speaker.frame = sf;
         }
 
         // 铃铛挂到外层 overlay，右卡上方，与喇叭同一行。
         if (rv.glyphView.superview != overlay) {
             [overlay addSubview:rv.glyphView];
         }
-        RVSetFrameSnap(rv.glyphView, CGRectMake(rightCenterX - 18.0, iconCenterY - 18.0, 36.0, 36.0));
+        rv.glyphView.frame = CGRectMake(rightCenterX - 18.0, iconCenterY - 18.0, 36.0, 36.0);
     } @catch (...) {
     }
 }
@@ -713,7 +671,7 @@ __attribute__((constructor)) static void RVInstall(void) {
             }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.0" forKey:@"version"];
+            [marker setObject:@"1.4.7" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }
