@@ -20,8 +20,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 // 铃声静音控制。
 @interface SBRingerControl : NSObject
++ (instancetype)sharedInstance;
 @property (nonatomic, readonly) BOOL ringerMuted;
 @property (nonatomic, assign) float volume;
+- (BOOL)isRingerMuted;
 - (void)toggleRingerMute;
 - (void)setRingerMuted:(BOOL)muted;
 - (void)activateRingerHUDFromMuteSwitch:(int)source;
