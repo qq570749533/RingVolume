@@ -26,6 +26,72 @@
 static NSString *const RVRingerCategory = @"RingerVolume";
 static NSString *const RVPrefsSuite = @"com.fan.ring";
 static const CGFloat RVSliderGap = 28.7;
+static const CGFloat RVExpandedGap = 20.0;
+
+static MRUContinuousSliderView *RVSecondarySlider(UIView *root);
+static MRUContinuousSliderView *RVPrimarySlider(UIView *root);
+
+// 读取系统滑条圆角（continuousSliderCornerRadius），缺失返回 0。
+static CGFloat RVSliderCornerRadius(id slider) {
+    @try {
+        if (slider && [slider respondsToSelector:@selector(continuousSliderCornerRadius)]) {
+            NSNumber *r = [slider valueForKey:@"continuousSliderCornerRadius"];
+            if (r) return r.doubleValue;
+        }
+    } @catch (...) {
+    }
+    return 0.0;
+}
+
+static BOOL RVIsExpanded(UIView *root) {
+    @try {
+        if ([root respondsToSelector:@selector(isExpanded)]) {
+            return [[root valueForKey:@"isExpanded"] boolValue];
+        }
+    } @catch (...) {
+    }
+    return root.bounds.size.width > 100.0;
+}
+
+static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
+    @try {
+        MRUContinuousSliderView *sec = RVSecondarySlider(root);
+        MRUContinuousSliderView *pri = RVPrimarySlider(root);
+
+        // 圆角对齐系统卡片。
+        CGFloat radius = RVSliderCornerRadius(pri);
+        if (radius <= 0.0) radius = RVSliderCornerRadius(sec);
+        rv.cornerRadius = radius;
+
+        CGRect target;
+        if (RVIsExpanded(root) && pri) {
+            // 展开态：两条等宽卡片在容器内居中并排，媒体条左移到左槽、铃声条占右槽。
+            CGFloat rootW = root.bounds.size.width;
+            CGFloat cardW = pri.frame.size.width;
+            CGFloat cardH = pri.frame.size.height;
+            CGFloat cardY = pri.frame.origin.y;
+            CGFloat gap = RVExpandedGap;
+            CGFloat leftInset = MAX(0.0, (rootW - 2.0 * cardW - gap) / 2.0);
+
+            pri.frame = CGRectMake(leftInset, cardY, cardW, cardH);
+            target = CGRectMake(leftInset + cardW + gap, cardY, cardW, cardH);
+        } else if (sec && sec.frame.size.width > 1.0 && sec.frame.size.height > 1.0) {
+            // 紧凑态：复制系统第二条槽位。
+            target = sec.frame;
+        } else if (pri) {
+            target = CGRectMake(pri.frame.origin.x + pri.frame.size.width + RVSliderGap,
+                                pri.frame.origin.y, pri.frame.size.width, pri.frame.size.height);
+        } else {
+            return;
+        }
+
+        // 用 frame 算术，避免约束解析时序导致的偏移；每次布局都按最新槽位校正。
+        rv.translatesAutoresizingMaskIntoConstraints = YES;
+        [NSLayoutConstraint deactivateConstraints:rv.constraints];
+        rv.frame = target;
+    } @catch (...) {
+    }
+}
 
 #pragma mark - 模型层（全部私有调用兜底）
 
@@ -144,31 +210,6 @@ static MRUContinuousSliderView *RVPrimarySlider(UIView *root) {
     return nil;
 }
 
-static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
-    @try {
-        MRUContinuousSliderView *sec = RVSecondarySlider(root);
-        MRUContinuousSliderView *pri = RVPrimarySlider(root);
-
-        CGRect target;
-        BOOL useSecondary = (sec && sec.frame.size.width > 1.0 && sec.frame.size.height > 1.0);
-        if (useSecondary) {
-            // 直接复制系统第二条槽位：展开态 (206,0,150,400)，紧凑态 (105.7,0,77,170)。
-            target = sec.frame;
-        } else if (pri) {
-            target = CGRectMake(pri.frame.origin.x + pri.frame.size.width + RVSliderGap,
-                                pri.frame.origin.y, pri.frame.size.width, pri.frame.size.height);
-        } else {
-            return;
-        }
-
-        // 用 frame 算术，避免约束解析时序导致的偏移；每次布局都按最新槽位校正。
-        rv.translatesAutoresizingMaskIntoConstraints = YES;
-        [NSLayoutConstraint deactivateConstraints:rv.constraints];
-        rv.frame = target;
-    } @catch (...) {
-    }
-}
-
 static void RVAttachRingerView(id vc) {
     @try {
         // 门禁：只处理音量模块自身的控制器与内容视图。
@@ -252,7 +293,7 @@ __attribute__((constructor)) static void RVInstall(void) {
         @try {
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.2.3" forKey:@"version"];
+            [marker setObject:@"1.3.0" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }

@@ -20,16 +20,15 @@
 
 - (void)buildSubviews {
     self.clipsToBounds = YES;
+    self.backgroundColor = [UIColor clearColor];
 
     _trackView = [[UIView alloc] init];
     _trackView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
-    _trackView.layer.cornerRadius = 18.0;
     _trackView.clipsToBounds = YES;
     [self addSubview:_trackView];
 
     _fillView = [[UIView alloc] init];
     _fillView.backgroundColor = [UIColor whiteColor];
-    _fillView.layer.cornerRadius = 18.0;
     [_trackView addSubview:_fillView];
 
     _glyphView = [[UIImageView alloc] init];
@@ -60,7 +59,16 @@
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGRect b = self.bounds;
+
+    // 圆角：优先外部传入（对齐系统 continuousSliderCornerRadius），否则按短边比例。
+    CGFloat R = self.cornerRadius;
+    if (R <= 0.0) R = MIN(b.size.width, b.size.height) * 0.11;
+    self.layer.cornerRadius = R;
+    self.layer.masksToBounds = YES;
+
     _trackView.frame = b;
+    _trackView.layer.cornerRadius = R;
+    _trackView.layer.masksToBounds = YES;
 
     CGFloat h = b.size.height;
     CGFloat fillH = h * MAX(0.0, MIN(1.0, self.ringerValue));

@@ -39,6 +39,7 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 @interface MRUContinuousSliderView : CCUIBaseSliderView
+@property (nonatomic, assign) CGFloat continuousSliderCornerRadius;
 @end
 
 // 控制中心音量模块的内容视图。
@@ -46,6 +47,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) MRUContinuousSliderView *primarySlider;
 @property (nonatomic, readonly) MRUContinuousSliderView *secondarySlider;
 @property (nonatomic, assign) BOOL showSecondarySlider;
+@property (nonatomic, readonly) BOOL isExpanded;
 @end
 
 // MediaControls 音量模块控制器（16.5 内部类，按名解析）。

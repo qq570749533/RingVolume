@@ -14,6 +14,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// 当前铃声值（0..1）。
 @property (nonatomic, assign) float ringerValue;
 
+/// 卡片圆角（0 时按短边比例自动取）。
+@property (nonatomic, assign) CGFloat cornerRadius;
+
 - (void)setRingerVolume:(float)volume muted:(BOOL)muted;
 
 @end
