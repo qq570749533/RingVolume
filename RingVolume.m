@@ -30,6 +30,7 @@ static __weak SBRingerControl *RVCapturedRinger = nil;
 // 最近一次挂载的系统第二条滑条与其内容根视图，供背景布局回调再次重排。
 static __weak MRUContinuousSliderView *RVLastSec = nil;
 static __weak UIView *RVLastRoot = nil;
+static __weak id RVLastVC = nil;
 // 程序化写 value 时屏蔽自身拖动回调，避免回环写音量。
 static BOOL RVSuppressingValue = NO;
 
@@ -280,6 +281,24 @@ static void RVAddTapOnce(id sec) {
     }
 }
 
+// 放开第二条滑条交互：控制器层 + 视图层交互开关都置位，并显式启用拖动手势。
+// 系统在控制器与视图各有一份 secondaryInteractionEnabled，只改视图层会被
+// 控制器的 gestureRecognizer:shouldReceiveTouch: 挡掉触点。
+static void RVEnableInteraction(id vc, UIView *root, id sec) {
+    @try {
+        if (vc && [vc respondsToSelector:@selector(setSecondaryInteractionEnabled:)]) {
+            [(MRUVolumeViewController *)vc setSecondaryInteractionEnabled:YES];
+        }
+        if ([root respondsToSelector:@selector(setSecondaryInteractionEnabled:)]) {
+            [(MRUVolumeView *)root setSecondaryInteractionEnabled:YES];
+        }
+        for (UIGestureRecognizer *g in [(UIView *)sec gestureRecognizers]) {
+            if ([g isKindOfClass:[UIPanGestureRecognizer class]]) g.enabled = YES;
+        }
+    } @catch (...) {
+    }
+}
+
 // 挂载/刷新：展开态把第二条滑条释放为铃声槽；紧凑态交还系统隐藏。
 static void RVRefreshAttach(id vc) {
     @try {
@@ -293,19 +312,18 @@ static void RVRefreshAttach(id vc) {
         if (!sec) return;
         RVLastRoot = root;
         RVLastSec = sec;
+        RVLastVC = vc;
 
         if (!RVIsExpanded(root)) {
             sec.hidden = YES;
             return;
         }
 
-        // 保持系统“显示第二条滑条”的门控打开，并允许交互。
+        // 保持系统“显示第二条滑条”的门控打开，并在控制器/视图两层都允许交互。
         if ([root respondsToSelector:@selector(setShowSecondarySlider:)]) {
             [(MRUVolumeView *)root setShowSecondarySlider:YES];
         }
-        if ([root respondsToSelector:@selector(setSecondaryInteractionEnabled:)]) {
-            [(MRUVolumeView *)root setSecondaryInteractionEnabled:YES];
-        }
+        RVEnableInteraction(vc, root, sec);
         sec.hidden = NO;
         sec.userInteractionEnabled = YES;
         RVAddTapOnce(sec);
@@ -327,6 +345,7 @@ static void RVReapply(void) {
         if ([root respondsToSelector:@selector(setShowSecondarySlider:)]) {
             [(MRUVolumeView *)root setShowSecondarySlider:YES];
         }
+        RVEnableInteraction(RVLastVC, root, sec);
         sec.hidden = NO;
         RVApplySecState(sec);
     } @catch (...) {
@@ -499,7 +518,7 @@ __attribute__((constructor)) static void RVInstall(void) {
             }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.5.1" forKey:@"version"];
+            [marker setObject:@"1.5.2" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }

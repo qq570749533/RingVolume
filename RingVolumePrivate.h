@@ -69,6 +69,8 @@ NS_ASSUME_NONNULL_BEGIN
 @interface MRUVolumeViewController : UIViewController
 - (void)secondarySliderValueDidChange:(id)sender;
 - (void)primarySliderValueDidChange:(id)sender;
+- (void)setSecondaryInteractionEnabled:(BOOL)enabled;
+- (void)setPrimaryInteractionEnabled:(BOOL)enabled;
 @end
 
 NS_ASSUME_NONNULL_END
