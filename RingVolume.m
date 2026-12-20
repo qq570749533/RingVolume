@@ -77,6 +77,9 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
         }
         rv.hidden = NO;
 
+        // 描边对齐媒体卡：拷系统卡片自身层（0.5pt 白）边框到铃声卡背景层。
+        [rv copyBorderFrom:pri];
+
         // 展开态：媒体卡定位到左槽，铃声卡占相邻右槽；按媒体卡原生帧几何推算。
         CGFloat rootW = root.bounds.size.width;
         CGFloat cardW = pri.frame.size.width;
@@ -692,7 +695,7 @@ __attribute__((constructor)) static void RVInstall(void) {
             }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.2.0" forKey:@"version"];
+            [marker setObject:@"1.2.1" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }
