@@ -253,7 +253,8 @@ static NSArray<UIView *> *RVPackageViews(UIView *view) {
     return a;
 }
 
-// 展开态头部图标：系统喇叭移到左卡上方，铃铛挂到右卡上方同一行。
+// 展开态：铃铛挂到外层 overlay，右卡上方，与系统喇叭同一行。
+// 不挪动、不隐藏任何系统路由包（避免和系统布局打架导致图标乱跑）。
 static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
     @try {
         if (!rv.glyphView) return;
@@ -267,25 +268,15 @@ static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
         UIView *overlay = RVOverlayAncestor(root);
         if (!overlay) return;
 
-        MRUContinuousSliderView *pri = RVPrimarySlider(root);
-        if (!pri) return;
-
-        CGRect leftRect = [pri convertRect:pri.bounds toView:overlay];
         CGRect rightRect = [rv convertRect:rv.bounds toView:overlay];
-        CGFloat leftCenterX = CGRectGetMidX(leftRect);
         CGFloat rightCenterX = CGRectGetMidX(rightRect);
 
-        NSArray<UIView *> *pkgs = RVPackageViews(overlay);
+        // 取系统喇叭行的垂直中心作为铃铛对齐参考（只读，不改系统视图）。
         CGFloat iconCenterY = 165.0;
+        NSArray<UIView *> *pkgs = RVPackageViews(overlay);
         if (pkgs.count >= 1) {
             CGRect p0 = [pkgs[0] convertRect:pkgs[0].bounds toView:overlay];
             iconCenterY = CGRectGetMidY(p0);
-            // 喇叭移到左卡上方，垂直位置不变。
-            CGRect nf = CGRectMake(leftCenterX - p0.size.width / 2.0, p0.origin.y,
-                                   p0.size.width, p0.size.height);
-            pkgs[0].frame = nf;
-            // 隐藏第二个空路由包。
-            if (pkgs.count >= 2) pkgs[1].hidden = YES;
         }
 
         // 铃铛挂到外层 overlay，右卡上方，与喇叭同一行。
@@ -381,7 +372,7 @@ __attribute__((constructor)) static void RVInstall(void) {
         @try {
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.3.5" forKey:@"version"];
+            [marker setObject:@"1.3.6" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }
