@@ -31,7 +31,8 @@ static __weak SBRingerControl *RVCapturedRinger = nil;
 static __weak MRUContinuousSliderView *RVLastSec = nil;
 static __weak UIView *RVLastRoot = nil;
 static __weak id RVLastVC = nil;
-// 挂在第二条滑条上的自建铃铛图标（原生 sec 不挂任何 asset）。
+// 挂在父级 root 上的透明触摸层与铃铛图标（原生 sec 内部手势排他，触摸层不进 sec 层级）。
+static __weak UIView *RVLastCap = nil;
 static __weak UIImageView *RVBellIcon = nil;
 // 程序化写 value 时屏蔽自身拖动回调，避免回环写音量。
 static BOOL RVSuppressingValue = NO;
@@ -40,6 +41,7 @@ static MRUContinuousSliderView *RVSecondarySlider(UIView *root);
 static void RVInstallRingerHooks(void);
 static void RVApplySecState(id sec);
 static void RVUpdateBellIcon(void);
+static void RVProbeLine(NSString *line);
 static void RVReapply(void);
 
 #pragma mark - 模型层（全部私有调用兜底）
@@ -249,6 +251,18 @@ static void RVApplySecState(id sec) {
     }
 }
 
+// 探针：确认 touches 序列是否真的到达透明触摸层（真机回传 /var/mobile/Library/RVProbe.txt）。
+static void RVProbeLine(NSString *line) {
+    @try {
+        NSString *path = @"/var/mobile/Library/RVProbe.txt";
+        NSString *entry = [NSString stringWithFormat:@"%@ t=%lld\n", line, (long long)([NSDate date].timeIntervalSince1970 * 1000)];
+        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+        if (fh) { [fh seekToEndOfFile]; [fh writeData:[entry dataUsingEncoding:NSUTF8StringEncoding]]; [fh closeFile]; }
+        else { [entry writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil]; }
+    } @catch (...) {
+    }
+}
+
 #pragma mark - 自建触摸层与铃铛（诊断 1.4.8：外部挂到 sec 的手势全程 state=0，被控件内部手势排他堵死）
 
 // 透明触摸覆盖层：成为命中视图，直接接 touches 序列，绕开系统滑条内部手势的竞争。
@@ -260,11 +274,10 @@ static void RVApplySecState(id sec) {
 
 @implementation RVCaptureView
 - (void)rv_trackTouch:(UITouch *)touch {
-    UIView *host = self.superview;
-    if (!host || !self.onUpdate) return;
-    CGFloat h = host.bounds.size.height;
+    if (!self.onUpdate) return;
+    CGFloat h = self.bounds.size.height;
     if (h <= 0.0) return;
-    CGPoint p = [touch locationInView:host];
+    CGPoint p = [touch locationInView:self];
     CGFloat dy = p.y - self.startPt.y;
     if (dy > 10.0 || dy < -10.0) self.moved = YES;
     float vv = MAX(0.0, MIN(1.0, 1.0 - p.y / h));
@@ -272,17 +285,19 @@ static void RVApplySecState(id sec) {
 }
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     [super touchesBegan:touches withEvent:event];
+    RVProbeLine(@"began");
     UITouch *t = touches.anyObject;
-    self.startPt = [t locationInView:self.superview];
+    self.startPt = [t locationInView:self];
     self.moved = NO;
 }
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     [super touchesMoved:touches withEvent:event];
+    RVProbeLine(@"moved");
     [self rv_trackTouch:touches.anyObject];
 }
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     [super touchesEnded:touches withEvent:event];
-    if (!self.moved) { RVToggleMute(); RVApplySecState(self.superview); RVUpdateBellIcon(); }
+    if (!self.moved) { RVToggleMute(); RVApplySecState(RVLastSec); RVUpdateBellIcon(); }
 }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     [super touchesCancelled:touches withEvent:event];
@@ -298,7 +313,7 @@ static void RVUpdateBellIcon(void) {
         NSString *name = muted ? @"bell.slash.fill" : @"bell.fill";
         UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:24.0 weight:UIImageSymbolWeightRegular];
         iv.image = [UIImage systemImageNamed:name withConfiguration:cfg];
-        iv.tintColor = [UIColor systemBlueColor];
+        iv.tintColor = [UIColor whiteColor];
     } @catch (...) {
     }
 }
@@ -318,34 +333,38 @@ static void RVApplyRingerValue(float vv) {
     }
 }
 
-static const void *RVCaptureKey = &RVCaptureKey;
-
-// 在原生 sec 上挂透明触摸层 + 铃铛图标；只挂一次，尺寸随 sec 布局在 Reapply 对齐。
-static void RVAttachCaptureAndBell(MRUContinuousSliderView *sec) {
+// 在父级 root 上挂透明触摸层（对齐 sec 槽位）+ 铃铛；不进 sec 内部层级，绕开其手势排他。
+static void RVAttachCaptureAndBell(UIView *root, MRUContinuousSliderView *sec) {
     @try {
-        if (!sec) return;
-        RVCaptureView *cap = objc_getAssociatedObject(sec, RVCaptureKey);
+        if (!root || !sec) return;
+        RVCaptureView *cap = (RVCaptureView *)RVLastCap;
         if (!cap) {
-            cap = [[RVCaptureView alloc] initWithFrame:sec.bounds];
+            [[NSFileManager defaultManager] removeItemAtPath:@"/var/mobile/Library/RVProbe.txt" error:nil];
+            cap = [[RVCaptureView alloc] initWithFrame:sec.frame];
             cap.backgroundColor = nil;
             __weak MRUContinuousSliderView *wsec = sec;
             cap.onUpdate = ^(float vv) {
                 RVLastSec = wsec;
                 RVApplyRingerValue(vv);
             };
-            [sec addSubview:cap];
-            objc_setAssociatedObject(sec, RVCaptureKey, cap, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [root addSubview:cap];
+            RVLastCap = cap;
 
-            UIImageView *bell = [[UIImageView alloc] initWithFrame:CGRectMake(0.0, 24.0, sec.bounds.size.width, 34.0)];
+            UIImageView *bell = [[UIImageView alloc] initWithFrame:CGRectMake(0.0, 24.0, sec.frame.size.width, 34.0)];
             bell.contentMode = UIViewContentModeScaleAspectFit;
             bell.userInteractionEnabled = NO;
-            [sec addSubview:bell];
+            [root addSubview:bell];
             RVBellIcon = bell;
         }
-        cap.frame = sec.bounds;
+        cap.frame = sec.frame;
+        cap.hidden = NO;
         UIImageView *bell = RVBellIcon;
-        if (bell) bell.frame = CGRectMake(0.0, 24.0, sec.bounds.size.width, 34.0);
+        if (bell) {
+            bell.frame = CGRectMake(sec.frame.origin.x, sec.frame.origin.y + 24.0, sec.frame.size.width, 34.0);
+            bell.hidden = NO;
+        }
         RVUpdateBellIcon();
+        RVProbeLine([NSString stringWithFormat:@"attach sec=%@ cap=%@", NSStringFromCGRect(sec.frame), NSStringFromCGRect(cap.frame)]);
     } @catch (...) {
     }
 }
@@ -390,13 +409,15 @@ static void RVRefreshAttach(id vc) {
 
         if (!RVIsExpanded(root)) {
             sec.hidden = YES;
+            if (RVLastCap) RVLastCap.hidden = YES;
+            if (RVBellIcon) RVBellIcon.hidden = YES;
             return;
         }
 
         RVEnableInteraction(vc, root, sec);
         sec.hidden = NO;
         sec.userInteractionEnabled = YES;
-        RVAttachCaptureAndBell(sec);
+        RVAttachCaptureAndBell(root, sec);
         RVApplySecState(sec);
     } @catch (...) {
     }
@@ -414,11 +435,13 @@ static void RVReapply(void) {
         }
         if (!RVIsExpanded(root)) {
             sec.hidden = YES;
+            if (RVLastCap) RVLastCap.hidden = YES;
+            if (RVBellIcon) RVBellIcon.hidden = YES;
             return;
         }
         RVEnableInteraction(RVLastVC, root, sec);
         sec.hidden = NO;
-        RVAttachCaptureAndBell(sec);
+        RVAttachCaptureAndBell(root, sec);
         RVApplySecState(sec);
     } @catch (...) {
     }
@@ -590,7 +613,7 @@ __attribute__((constructor)) static void RVInstall(void) {
             }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.6.2" forKey:@"version"];
+            [marker setObject:@"1.6.3" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }

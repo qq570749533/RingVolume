@@ -1,6 +1,6 @@
 Package: com.fan.ring
 Name: 铃声音量
-Version: 1.6.2
+Version: 1.6.3
 Architecture: iphoneos-arm64e
 Description: 复用系统第二滑条原生卡片外观；透明触摸层接管拖动写铃声音量，自建铃铛图标，短按切静音
 Maintainer: qq570749533
