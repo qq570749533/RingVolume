@@ -4,18 +4,17 @@
 // 纯 libobjc 原生运行时，不链接 CydiaSubstrate / Logos，rootless / roothide 均可加载。
 //
 // 挂载依据（iOS 16.5 真机 dump，RVDiagnostic2.txt）：
-//   MRUVolumeViewController.view -> MRUVolumeView（紧凑 77×170）
+//   MRUVolumeViewController.view -> MRUVolumeView
 //   MRUVolumeView.primarySlider   -> MRUContinuousSliderView（可见的媒体音量滑条）
-//   铃声滑条锚定 primary：同高、同宽、排在右侧留间距。
-//   亮度模块是独立的 CCUIDisplayModuleViewController，不在本插件范围内。
+// 展开态：媒体卡 + 铃声卡并排；紧凑态（收起的控制中心）只保留系统媒体条，铃声卡隐藏。
+// 亮度模块是独立的 CCUIDisplayModuleViewController，不在本插件范围内。
 //
 // 加固要点：
 //   1. 只认 MRUVolumeViewController / MRUVolumeView，其它 VC 一律跳过（避免挂到祖先容器）。
 //   2. 安全 swizzle：生命周期方法若由基类继承，先在目标类上 class_addMethod，
 //      不改动 UIViewController 基类方法实现（防止 hook 泄漏到所有控制器）。
 //   3. 去重以视图自身为准：root.subviews 内已有本类实例就复用，不再新增。
-//   4. 布局按 frame 直接复制系统第二条滑条槽位（secondary）；零尺寸时退回 primary 右侧。
-//   5. 所有私有类 / KVC / UI 调用 @try/@catch 兜底，异常不逃逸进 hook 生命周期。
+//   4. 所有私有类 / KVC / UI 调用 @try/@catch 兜底，异常不逃逸进 hook 生命周期。
 
 #import "RingVolumePrivate.h"
 #import "RingVolumeRingerSliderView.h"
@@ -76,22 +75,19 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
         }
         rv.hidden = NO;
 
-        CGRect target;
-        {
-            // 展开态：两条等宽卡片在容器内居中并排，媒体条左移到左槽、铃声条占右槽。
-            CGFloat rootW = root.bounds.size.width;
-            CGFloat cardW = pri.frame.size.width;
-            CGFloat cardH = pri.frame.size.height;
-            CGFloat cardY = pri.frame.origin.y;
-            CGFloat gap = RVExpandedGap;
-            CGFloat leftInset = MAX(0.0, (rootW - 2.0 * cardW - gap) / 2.0);
+        // 展开态：两条等宽卡片在容器内居中并排，媒体条左移到左槽、铃声条占右槽。
+        CGFloat rootW = root.bounds.size.width;
+        CGFloat cardW = pri.frame.size.width;
+        CGFloat cardH = pri.frame.size.height;
+        CGFloat cardY = pri.frame.origin.y;
+        CGFloat gap = RVExpandedGap;
+        CGFloat leftInset = MAX(0.0, (rootW - 2.0 * cardW - gap) / 2.0);
 
-            CGRect priTarget = CGRectMake(leftInset, cardY, cardW, cardH);
-            if (!CGRectEqualToRect(pri.frame, priTarget)) pri.frame = priTarget;
-            // 隐藏系统自带的第二条滑条，避免与铃声卡片重叠显示。
-            if (sec) sec.hidden = YES;
-            target = CGRectMake(leftInset + cardW + gap, cardY, cardW, cardH);
-        }
+        CGRect priTarget = CGRectMake(leftInset, cardY, cardW, cardH);
+        if (!CGRectEqualToRect(pri.frame, priTarget)) pri.frame = priTarget;
+        // 隐藏系统自带的第二条滑条，避免与铃声卡片重叠显示。
+        if (sec) sec.hidden = YES;
+        CGRect target = CGRectMake(leftInset + cardW + gap, cardY, cardW, cardH);
 
         // 仅在槽位变化时重写 frame，避免拖动时每帧与系统布局打架造成晃动。
         rv.translatesAutoresizingMaskIntoConstraints = YES;
@@ -268,6 +264,11 @@ static void RVSetMuted(BOOL muted) {
         }
     } @catch (...) {
     }
+}
+
+// 静音/音量写入后，按当前控制态刷新铃声卡片显示。
+static void RVRefreshRinger(RingVolumeRingerSliderView *view) {
+    if (view) [view setRingerVolume:RVRingerVolume() muted:RVRingerMuted()];
 }
 
 #pragma mark - 挂载与布局
@@ -463,9 +464,11 @@ static void RVAttachRingerView(id vc) {
         if (!root) return;
         if (![NSStringFromClass(root.class) isEqualToString:@"MRUVolumeView"]) return;
 
+        MRUContinuousSliderView *pri = RVPrimarySlider(root);
+        MRUContinuousSliderView *sec = RVSecondarySlider(root);
         RingVolumeRingerSliderView *rv = RVExistingRinger(root);
         if (!rv) {
-            if (!RVSecondarySlider(root) && !RVPrimarySlider(root)) return;
+            if (!pri && !sec) return;
 
             rv = [[RingVolumeRingerSliderView alloc] init];
 
@@ -473,13 +476,11 @@ static void RVAttachRingerView(id vc) {
             rv.onVolumeChange = ^(float value) { RVSetRingerVolume(value); };
             rv.onToggleMute = ^{
                 RVToggleMute();
-                RingVolumeRingerSliderView *view = weakView;
-                if (view) [view setRingerVolume:RVRingerVolume() muted:RVRingerMuted()];
+                RVRefreshRinger(weakView);
             };
             rv.onMuteChange = ^(BOOL muted) {
                 RVSetMuted(muted);
-                RingVolumeRingerSliderView *view = weakView;
-                if (view) [view setRingerVolume:RVRingerVolume() muted:RVRingerMuted()];
+                RVRefreshRinger(weakView);
             };
 
             root.clipsToBounds = NO;
@@ -494,7 +495,6 @@ static void RVAttachRingerView(id vc) {
         float volume = RVRingerVolume();
 
         RVLayoutRinger(root, rv);
-        MRUContinuousSliderView *pri = RVPrimarySlider(root);
         if (pri) [rv copyBorderFrom:pri];
         RVLayoutHeader(root, rv);
         [rv setRingerVolume:volume muted:muted];
@@ -671,7 +671,7 @@ __attribute__((constructor)) static void RVInstall(void) {
             }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.4.6" forKey:@"version"];
+            [marker setObject:@"1.4.7" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }

@@ -43,11 +43,9 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)sharedInstance;
 @end
 
-// 滑条基类：value 为 0..1，glyphImage 为中心图标。
+// 滑条基类：value 为 0..1。
 @interface CCUIBaseSliderView : UIControl
 @property (nonatomic, assign) float value;
-@property (nonatomic, strong) UIImage *glyphImage;
-@property (nonatomic, assign) BOOL glyphVisible;
 @end
 
 @interface MRUContinuousSliderView : CCUIBaseSliderView
@@ -58,7 +56,6 @@ NS_ASSUME_NONNULL_BEGIN
 @interface MRUVolumeView : UIView
 @property (nonatomic, readonly) MRUContinuousSliderView *primarySlider;
 @property (nonatomic, readonly) MRUContinuousSliderView *secondarySlider;
-@property (nonatomic, assign) BOOL showSecondarySlider;
 @property (nonatomic, readonly) BOOL isExpanded;
 @end
 
