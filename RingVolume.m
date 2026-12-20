@@ -5,8 +5,8 @@
 //
 // 挂载依据（iOS 16.5 真机 dump，RVDiagnostic2.txt）：
 //   MRUVolumeViewController.view -> MRUVolumeView（紧凑 77×170）
-//   MRUVolumeView.primarySlider   -> MRUContinuousSliderView（系统媒体音量）
-//   MRUVolumeView.secondarySlider -> MRUContinuousSliderView（系统预留的第二条滑条槽位）
+//   MRUVolumeView.primarySlider   -> MRUContinuousSliderView（可见的媒体音量滑条）
+//   铃声滑条锚定 primary：同高、同宽、排在右侧留间距。
 //   亮度模块是独立的 CCUIDisplayModuleViewController，不在本插件范围内。
 //
 // 加固要点：
@@ -14,7 +14,7 @@
 //   2. 安全 swizzle：生命周期方法若由基类继承，先在目标类上 class_addMethod，
 //      不改动 UIViewController 基类方法实现（防止 hook 泄漏到所有控制器）。
 //   3. 去重以视图自身为准：root.subviews 内已有本类实例就复用，不再新增。
-//   4. 布局走 Auto Layout，对齐系统 secondary 滑条槽位；缺失时退回 primary 右侧。
+//   4. 布局走 Auto Layout，锚定可见媒体条：同高、同宽、右侧留间距。
 //   5. 所有私有类 / KVC / UI 调用 @try/@catch 兜底，异常不逃逸进 hook 生命周期。
 
 #import "RingVolumePrivate.h"
@@ -119,29 +119,17 @@ static RingVolumeRingerSliderView *RVExistingRinger(UIView *root) {
     return nil;
 }
 
-// 取系统预留的 secondary 滑条；缺失时退回 primary。
+// 取可见的媒体滑条 primary（铃声滑条统一锚定它：同高、同宽、排在右侧）。
 static MRUContinuousSliderView *RVAnchorSlider(UIView *root) {
     @try {
         MRUVolumeView *mv = (MRUVolumeView *)root;
+        if ([mv respondsToSelector:@selector(primarySlider)]) {
+            id pri = [mv primarySlider];
+            if (pri) return (MRUContinuousSliderView *)pri;
+        }
         if ([mv respondsToSelector:@selector(secondarySlider)]) {
             id sec = [mv secondarySlider];
             if (sec) return (MRUContinuousSliderView *)sec;
-        }
-        if ([mv respondsToSelector:@selector(primarySlider)]) {
-            id pri = [mv primarySlider];
-            if (pri) return (MRUContinuousSliderView *)pri;
-        }
-    } @catch (...) {
-    }
-    return nil;
-}
-
-static MRUContinuousSliderView *RVPrimarySlider(UIView *root) {
-    @try {
-        MRUVolumeView *mv = (MRUVolumeView *)root;
-        if ([mv respondsToSelector:@selector(primarySlider)]) {
-            id pri = [mv primarySlider];
-            if (pri) return (MRUContinuousSliderView *)pri;
         }
     } @catch (...) {
     }
@@ -153,7 +141,7 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
         MRUContinuousSliderView *anchor = RVAnchorSlider(root);
         if (!anchor) return;
 
-        // 先清掉旧的手动 frame 约束，改用 Auto Layout。
+        // 先清掉旧约束，改用 Auto Layout 锚定媒体条。
         rv.translatesAutoresizingMaskIntoConstraints = NO;
         [NSLayoutConstraint deactivateConstraints:rv.constraints];
 
@@ -161,14 +149,7 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
         [cs addObject:[rv.topAnchor constraintEqualToAnchor:anchor.topAnchor]];
         [cs addObject:[rv.bottomAnchor constraintEqualToAnchor:anchor.bottomAnchor]];
         [cs addObject:[rv.widthAnchor constraintEqualToAnchor:anchor.widthAnchor]];
-
-        if (anchor == RVPrimarySlider(root)) {
-            // 没有 secondary 槽位时，排在 primary 右侧。
-            [cs addObject:[rv.leadingAnchor constraintEqualToAnchor:anchor.trailingAnchor constant:RVSliderGap]];
-        } else {
-            // 对齐系统 secondary 槽位。
-            [cs addObject:[rv.leadingAnchor constraintEqualToAnchor:anchor.leadingAnchor]];
-        }
+        [cs addObject:[rv.leadingAnchor constraintEqualToAnchor:anchor.trailingAnchor constant:RVSliderGap]];
         [NSLayoutConstraint activateConstraints:cs];
     } @catch (...) {
     }
@@ -258,7 +239,7 @@ __attribute__((constructor)) static void RVInstall(void) {
         @try {
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.2.0" forKey:@"version"];
+            [marker setObject:@"1.2.1" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }
