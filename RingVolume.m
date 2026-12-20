@@ -27,11 +27,15 @@ static NSString *const RVRingerCategory = @"Ringtone";
 static NSString *const RVPrefsSuite = @"com.fan.ring";
 // 经 SBRingerControl / SBVolumeControl 初始化钩子捕获的铃声控制实例（弱引用）。
 static __weak SBRingerControl *RVCapturedRinger = nil;
+// 最近一次挂载的铃声滑条与其内容视图，供背景布局回调再次重排头部。
+static __weak RingVolumeRingerSliderView *RVLastRv = nil;
+static __weak UIView *RVLastRoot = nil;
 static const CGFloat RVSliderGap = 28.7;
 static const CGFloat RVExpandedGap = 20.0;
 
 static MRUContinuousSliderView *RVSecondarySlider(UIView *root);
 static MRUContinuousSliderView *RVPrimarySlider(UIView *root);
+static void RVInstallRingerHooks(void);
 
 // 读取系统滑条圆角（continuousSliderCornerRadius），缺失返回 0。
 static CGFloat RVSliderCornerRadius(id slider) {
@@ -113,6 +117,32 @@ static AVSystemController *RVAVSystemController(void) {
     }
 }
 
+// 安全地在已知存活对象的一层对象 ivar 里找响应 isRingerMuted 的铃声控制。
+// 仅读类型编码为 "@"（强引用对象）的 ivar，不递归、不碰非对象/weak/block，
+// 每个 ivar 都包 @try，避免裸读非法指针触发 objc_retain 崩溃。
+static SBRingerControl *RVRingerControlInObject(id obj) {
+    @try {
+        if (!obj) return nil;
+        if ([obj respondsToSelector:@selector(isRingerMuted)]) return (SBRingerControl *)obj;
+        unsigned int n = 0;
+        Ivar *ivars = class_copyIvarList([obj class], &n);
+        for (unsigned int i = 0; i < n; i++) {
+            Ivar iv = ivars[i];
+            const char *enc = ivar_getTypeEncoding(iv);
+            if (!enc || enc[0] != '@') continue;       // 非对象类型跳过
+            if (enc[1] == '?') continue;               // block 跳过
+            @try {
+                id v = object_getIvar(obj, iv);
+                if (v && [v respondsToSelector:@selector(isRingerMuted)]) return (SBRingerControl *)v;
+            } @catch (...) {
+            }
+        }
+        free(ivars);
+    } @catch (...) {
+    }
+    return nil;
+}
+
 static SBRingerControl *RVRingerControl(void) {
     @try {
         // 优先：初始化钩子捕获的实例。
@@ -124,7 +154,19 @@ static SBRingerControl *RVRingerControl(void) {
             id rc = [rcCls sharedInstance];
             if (rc) return (SBRingerControl *)rc;
         }
-        // 路径二：SBVolumeControl 持有者经 KVC 取内部 ringerControl（含 soundController 嵌套）。
+        // 路径二：控制中心静音开关控制器共享实例（一层 ivar 找状态/铃声控制）。
+        Class swCls = objc_getClass("SBControlCenterRingerSwitchController");
+        if (swCls && [swCls respondsToSelector:@selector(sharedInstance)]) {
+            SBRingerControl *rc = RVRingerControlInObject([swCls sharedInstance]);
+            if (rc) return rc;
+        }
+        // 路径三：系统声音控制器共享实例（一层 ivar 兜底）。
+        Class scCls = objc_getClass("SBSoundController");
+        if (scCls && [scCls respondsToSelector:@selector(sharedInstance)]) {
+            SBRingerControl *rc = RVRingerControlInObject([scCls sharedInstance]);
+            if (rc) return rc;
+        }
+        // 路径四：SBVolumeControl 持有者经 KVC 取内部 ringerControl（含 soundController 嵌套）。
         Class vcCls = objc_getClass("SBVolumeControl");
         if (vcCls && [vcCls respondsToSelector:@selector(sharedInstance)]) {
             id vc = [vcCls sharedInstance];
@@ -137,6 +179,8 @@ static SBRingerControl *RVRingerControl(void) {
                 for (NSString *sk in @[@"soundController", @"_soundController"]) {
                     id sc = [vc valueForKey:sk];
                     if (!sc) continue;
+                    SBRingerControl *rc = RVRingerControlInObject(sc);
+                    if (rc) return rc;
                     for (NSString *k in rcKeys) {
                         id rc = [sc valueForKey:k];
                         if (rc) return (SBRingerControl *)rc;
@@ -320,20 +364,19 @@ static UIView *RVSpeakerAsset(UIView *bg) {
     return assets.firstObject;
 }
 
-// 解除视图在父与自身上的 Auto Layout 约束，改由 frame 定位，避免系统布局回弹。
+// 解除视图在自身及整条祖先链上的 Auto Layout 约束，改由 frame 定位，避免系统布局回弹。
+// 系统约束可能装在非父视图的祖先上，逐级向上遍历引用该视图的约束。
 static void RVDetachFromLayout(UIView *v) {
     @try {
-        UIView *parent = v.superview;
-        if (parent) {
+        UIView *ancestor = v;
+        while (ancestor) {
             NSMutableArray *kill = [NSMutableArray array];
-            for (NSLayoutConstraint *c in parent.constraints) {
+            for (NSLayoutConstraint *c in ancestor.constraints) {
                 if (c.firstItem == (id)v || c.secondItem == (id)v) [kill addObject:c];
             }
-            [NSLayoutConstraint deactivateConstraints:kill];
+            if (kill.count > 0) [NSLayoutConstraint deactivateConstraints:kill];
+            ancestor = ancestor.superview;
         }
-        NSMutableArray *selfKill = [NSMutableArray array];
-        for (NSLayoutConstraint *c in v.constraints) [selfKill addObject:c];
-        [NSLayoutConstraint deactivateConstraints:selfKill];
         v.translatesAutoresizingMaskIntoConstraints = YES;
     } @catch (...) {
     }
@@ -393,6 +436,9 @@ static void RVAttachRingerView(id vc) {
     @try {
         // 门禁：只处理音量模块自身的控制器与内容视图。
         if (![NSStringFromClass([vc class]) isEqualToString:@"MRUVolumeViewController"]) return;
+        // 模块出现时再补装静音控制钩子（构造函数阶段类可能尚未 realized）。
+        RVInstallRingerHooks();
+
         UIView *root = [(UIViewController *)vc view];
         if (!root) return;
         if (![NSStringFromClass(root.class) isEqualToString:@"MRUVolumeView"]) return;
@@ -416,11 +462,38 @@ static void RVAttachRingerView(id vc) {
             [root addSubview:rv];
         }
 
+        RVLastRv = rv;
+        RVLastRoot = root;
+
         RVLayoutRinger(root, rv);
         MRUContinuousSliderView *pri = RVPrimarySlider(root);
         if (pri) [rv copyBorderFrom:pri];
         RVLayoutHeader(root, rv);
         [rv setRingerVolume:RVRingerVolume() muted:RVRingerMuted()];
+
+        // 记录静音控制解析状态，便于下一轮定位是否拿到实例。
+        @try {
+            SBRingerControl *rc = RVRingerControl();
+            NSUserDefaults *dbg = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
+            [dbg setObject:[NSString stringWithFormat:@"%p", rc] forKey:@"rcPtr"];
+            [dbg setObject:@(RVRingerMuted()) forKey:@"muted"];
+            [dbg synchronize];
+        } @catch (...) {
+        }
+
+        // 首帧异步再排一次头部：背景视图/喇叭可能在本次布局后才完成约束定位。
+        dispatch_async(dispatch_get_main_queue(), ^{
+            @try {
+                RingVolumeRingerSliderView *r2 = RVLastRv;
+                UIView *rt2 = RVLastRoot;
+                if (r2 && rt2) {
+                    RVLayoutRinger(rt2, r2);
+                    RVLayoutHeader(rt2, r2);
+                    [r2 setRingerVolume:RVRingerVolume() muted:RVRingerMuted()];
+                }
+            } @catch (...) {
+            }
+        });
     } @catch (...) {
     }
 }
@@ -429,6 +502,7 @@ static void RVAttachRingerView(id vc) {
 
 static IMP rv_orig_viewDidLoad = NULL;
 static IMP rv_orig_viewDidLayoutSubviews = NULL;
+static IMP rv_orig_bgViewDidLayout = NULL;
 
 static void rv_viewDidLoad(id self, SEL _cmd) {
     if (rv_orig_viewDidLoad) ((void (*)(id, SEL))rv_orig_viewDidLoad)(self, _cmd);
@@ -438,6 +512,17 @@ static void rv_viewDidLoad(id self, SEL _cmd) {
 static void rv_viewDidLayoutSubviews(id self, SEL _cmd) {
     if (rv_orig_viewDidLayoutSubviews) ((void (*)(id, SEL))rv_orig_viewDidLayoutSubviews)(self, _cmd);
     RVAttachRingerView(self);
+}
+
+// 背景控制器自身布局完成后，再次把喇叭压回左卡上方（系统约束在此之后才定位完）。
+static void rv_bg_viewDidLayoutSubviews(id self, SEL _cmd) {
+    if (rv_orig_bgViewDidLayout) ((void (*)(id, SEL))rv_orig_bgViewDidLayout)(self, _cmd);
+    @try {
+        RingVolumeRingerSliderView *rv = RVLastRv;
+        UIView *root = RVLastRoot;
+        if (rv && root) RVLayoutHeader(root, rv);
+    } @catch (...) {
+    }
 }
 
 // 安全 swizzle：class_addMethod 成功说明目标类原本没有自己实现（继承自基类），
@@ -461,11 +546,22 @@ static void RVSwizzle(Class cls, SEL sel, IMP newImp, IMP *origOut) {
 
 // 捕获钩子：SBRingerControl / SBVolumeControl 初始化与静音设置被调用时记录实例。
 static IMP rv_orig_rc_init = NULL;
+static IMP rv_orig_rc_plainInit = NULL;
 static IMP rv_orig_rc_setMuted = NULL;
 static IMP rv_orig_vc_init = NULL;
+static BOOL rv_rcInitHooked = NO;
+static BOOL rv_rcPlainHooked = NO;
+static BOOL rv_rcMuteHooked = NO;
+static BOOL rv_vcInitHooked = NO;
 
 static id rv_rc_init(id self, SEL _cmd, id bm, id sc) {
     if (rv_orig_rc_init) self = ((id (*)(id, SEL, id, id))rv_orig_rc_init)(self, _cmd, bm, sc);
+    RVCapturedRinger = (SBRingerControl *)self;
+    return self;
+}
+
+static id rv_rc_plainInit(id self, SEL _cmd) {
+    if (rv_orig_rc_plainInit) self = ((id (*)(id, SEL))rv_orig_rc_plainInit)(self, _cmd);
     RVCapturedRinger = (SBRingerControl *)self;
     return self;
 }
@@ -481,16 +577,28 @@ static id rv_vc_init(id self, SEL _cmd, id hud, id ringer, id tele, id conf) {
     return self;
 }
 
+// 幂等安装：构造函数阶段类可能尚未 realized，允许之后在主线程/模块出现时重复调用补齐。
 static void RVInstallRingerHooks(void) {
     @try {
         Class rc = objc_getClass("SBRingerControl");
         if (rc) {
-            RVSwizzle(rc, @selector(initWithBannerManager:soundController:), (IMP)rv_rc_init, &rv_orig_rc_init);
-            RVSwizzle(rc, @selector(setRingerMuted:), (IMP)rv_rc_setMuted, &rv_orig_rc_setMuted);
+            if (!rv_rcInitHooked) {
+                RVSwizzle(rc, @selector(initWithBannerManager:soundController:), (IMP)rv_rc_init, &rv_orig_rc_init);
+                rv_rcInitHooked = YES;
+            }
+            if (!rv_rcPlainHooked) {
+                RVSwizzle(rc, @selector(init), (IMP)rv_rc_plainInit, &rv_orig_rc_plainInit);
+                rv_rcPlainHooked = YES;
+            }
+            if (!rv_rcMuteHooked) {
+                RVSwizzle(rc, @selector(setRingerMuted:), (IMP)rv_rc_setMuted, &rv_orig_rc_setMuted);
+                rv_rcMuteHooked = YES;
+            }
         }
         Class vc = objc_getClass("SBVolumeControl");
-        if (vc) {
+        if (vc && !rv_vcInitHooked) {
             RVSwizzle(vc, @selector(initWithHUDController:ringerControl:telephonyManager:conferenceManager:), (IMP)rv_vc_init, &rv_orig_vc_init);
+            rv_vcInitHooked = YES;
         }
     } @catch (...) {
     }
@@ -505,15 +613,27 @@ __attribute__((constructor)) static void RVInstall(void) {
             RVSwizzle(volumeVC, @selector(viewDidLayoutSubviews),
                       (IMP)rv_viewDidLayoutSubviews, &rv_orig_viewDidLayoutSubviews);
         }
+        Class bgVC = objc_getClass("MRUVolumeBackgroundViewController");
+        if (bgVC) {
+            RVSwizzle(bgVC, @selector(viewDidLayoutSubviews),
+                      (IMP)rv_bg_viewDidLayoutSubviews, &rv_orig_bgViewDidLayout);
+        }
         RVInstallRingerHooks();
     } @catch (...) {
     }
 
     dispatch_async(dispatch_get_main_queue(), ^{
         @try {
+            // 类在构造函数阶段未 realized 时，主线程稍后补齐。
+            RVInstallRingerHooks();
+            Class bgVC = objc_getClass("MRUVolumeBackgroundViewController");
+            if (bgVC && !rv_orig_bgViewDidLayout) {
+                RVSwizzle(bgVC, @selector(viewDidLayoutSubviews),
+                          (IMP)rv_bg_viewDidLayoutSubviews, &rv_orig_bgViewDidLayout);
+            }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.4.2" forKey:@"version"];
+            [marker setObject:@"1.4.3" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }

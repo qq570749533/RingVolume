@@ -33,6 +33,16 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setRingerMuted:(BOOL)muted;
 @end
 
+// 控制中心静音开关控制器（含状态对象，兜底取静音态）。
+@interface SBControlCenterRingerSwitchController : NSObject
++ (instancetype)sharedInstance;
+@end
+
+// 系统声音控制器（兜底遍历对象 ivar 找铃声控制）。
+@interface SBSoundController : NSObject
++ (instancetype)sharedInstance;
+@end
+
 // 滑条基类：value 为 0..1，glyphImage 为中心图标。
 @interface CCUIBaseSliderView : UIControl
 @property (nonatomic, assign) float value;
