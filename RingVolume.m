@@ -378,7 +378,7 @@ static void RVAttachCaptureAndBell(UIView *root, MRUContinuousSliderView *sec) {
             bell.hidden = NO;
         }
         RVUpdateBellIcon();
-        id primary = [root respondsToSelector:@selector(primarySlider)] ? [root primarySlider] : nil;
+        id primary = [((MRUVolumeView *)root) respondsToSelector:@selector(primarySlider)] ? [((MRUVolumeView *)root) primarySlider] : nil;
         RVProbeLine([NSString stringWithFormat:@"attach primary=%@ sec=%@ cap=%@",
                      primary ? NSStringFromCGRect([primary frame]) : @"-",
                      NSStringFromCGRect(sec.frame), NSStringFromCGRect(cap.frame)]);
