@@ -270,9 +270,22 @@ static void RVProbeLine(NSString *line) {
 @property (nonatomic, copy) void (^onUpdate)(float vv);
 @property (nonatomic, assign) CGPoint startPt;
 @property (nonatomic, assign) BOOL moved;
+// 铃声槽在父级 root 坐标系的矩形；触点落在此矩形外时直接穿透，不吞媒体卡触点。
+@property (nonatomic, assign) CGRect slotInRoot;
 @end
 
 @implementation RVCaptureView
+// 命中过滤：只接住铃声槽内的触点，其余区域返回 nil 让事件落到下面的媒体卡。
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    @try {
+        if (!CGRectIsEmpty(self.slotInRoot) && self.superview) {
+            CGPoint rootP = [self convertPoint:point toView:self.superview];
+            if (!CGRectContainsPoint(self.slotInRoot, rootP)) return nil;
+        }
+    } @catch (...) {
+    }
+    return [super hitTest:point withEvent:event];
+}
 - (void)rv_trackTouch:(UITouch *)touch {
     if (!self.onUpdate) return;
     CGFloat h = self.bounds.size.height;
@@ -357,6 +370,7 @@ static void RVAttachCaptureAndBell(UIView *root, MRUContinuousSliderView *sec) {
             RVBellIcon = bell;
         }
         cap.frame = sec.frame;
+        cap.slotInRoot = sec.frame;
         cap.hidden = NO;
         UIImageView *bell = RVBellIcon;
         if (bell) {
@@ -364,7 +378,10 @@ static void RVAttachCaptureAndBell(UIView *root, MRUContinuousSliderView *sec) {
             bell.hidden = NO;
         }
         RVUpdateBellIcon();
-        RVProbeLine([NSString stringWithFormat:@"attach sec=%@ cap=%@", NSStringFromCGRect(sec.frame), NSStringFromCGRect(cap.frame)]);
+        id primary = [root respondsToSelector:@selector(primarySlider)] ? [root primarySlider] : nil;
+        RVProbeLine([NSString stringWithFormat:@"attach primary=%@ sec=%@ cap=%@",
+                     primary ? NSStringFromCGRect([primary frame]) : @"-",
+                     NSStringFromCGRect(sec.frame), NSStringFromCGRect(cap.frame)]);
     } @catch (...) {
     }
 }
@@ -613,7 +630,7 @@ __attribute__((constructor)) static void RVInstall(void) {
             }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.6.3" forKey:@"version"];
+            [marker setObject:@"1.6.4" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }
