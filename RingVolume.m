@@ -30,7 +30,6 @@ static __weak SBRingerControl *RVCapturedRinger = nil;
 // 最近一次挂载的铃声滑条与其内容视图，供背景布局回调再次重排头部。
 static __weak RingVolumeRingerSliderView *RVLastRv = nil;
 static __weak UIView *RVLastRoot = nil;
-static const CGFloat RVSliderGap = 28.7;
 static const CGFloat RVExpandedGap = 20.0;
 
 static MRUContinuousSliderView *RVSecondarySlider(UIView *root);
@@ -69,8 +68,16 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
         if (radius <= 0.0) radius = RVSliderCornerRadius(sec);
         rv.cornerRadius = radius;
 
+        BOOL expanded = RVIsExpanded(root) && pri;
+        if (!expanded) {
+            // 紧凑态（收起的控制中心）：铃声卡不显示，避免第二条卡片被挤到屏幕边缘露出一截。
+            rv.hidden = YES;
+            return;
+        }
+        rv.hidden = NO;
+
         CGRect target;
-        if (RVIsExpanded(root) && pri) {
+        {
             // 展开态：两条等宽卡片在容器内居中并排，媒体条左移到左槽、铃声条占右槽。
             CGFloat rootW = root.bounds.size.width;
             CGFloat cardW = pri.frame.size.width;
@@ -84,14 +91,6 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
             // 隐藏系统自带的第二条滑条，避免与铃声卡片重叠显示。
             if (sec) sec.hidden = YES;
             target = CGRectMake(leftInset + cardW + gap, cardY, cardW, cardH);
-        } else if (sec && sec.frame.size.width > 1.0 && sec.frame.size.height > 1.0) {
-            // 紧凑态：复制系统第二条槽位。
-            target = sec.frame;
-        } else if (pri) {
-            target = CGRectMake(pri.frame.origin.x + pri.frame.size.width + RVSliderGap,
-                                pri.frame.origin.y, pri.frame.size.width, pri.frame.size.height);
-        } else {
-            return;
         }
 
         // 仅在槽位变化时重写 frame，避免拖动时每帧与系统布局打架造成晃动。
@@ -672,7 +671,7 @@ __attribute__((constructor)) static void RVInstall(void) {
             }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.4.5" forKey:@"version"];
+            [marker setObject:@"1.4.6" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }
