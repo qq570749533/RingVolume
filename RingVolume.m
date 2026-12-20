@@ -243,10 +243,12 @@ static void RVToggleMute(void) {
     @try {
         SBRingerControl *rc = RVRingerControl();
         if (!rc) return;
-        BOOL target = !RVRingerMuted();
         if ([rc respondsToSelector:@selector(toggleRingerMute)]) {
             [rc toggleRingerMute];
-        } else if ([rc respondsToSelector:@selector(setRingerMuted:)]) {
+            return;
+        }
+        BOOL target = !RVRingerMuted();
+        if ([rc respondsToSelector:@selector(setRingerMuted:)]) {
             [rc setRingerMuted:target];
         } else if ([rc respondsToSelector:@selector(setIsMuted:)]) {
             [rc setValue:@(target) forKey:@"isMuted"];
@@ -379,9 +381,13 @@ static UIView *RVSpeakerAsset(UIView *bg) {
 }
 
 // 解除视图在自身及整条祖先链上的 Auto Layout 约束，改由 frame 定位，避免系统布局回弹。
-// 系统约束可能装在非父视图的祖先上，逐级向上遍历引用该视图的约束。
+// 系统约束可能装在非父视图的祖先上，逐级向上遍历引用该视图的约束；解绑一次即可，
+// 后续布局由 frame 写入接管，无需每帧重复遍历约束。
+static const void *RVDetachedLayoutKey = &RVDetachedLayoutKey;
+
 static void RVDetachFromLayout(UIView *v) {
     @try {
+        if (objc_getAssociatedObject(v, RVDetachedLayoutKey)) return;
         UIView *ancestor = v;
         while (ancestor) {
             NSMutableArray *kill = [NSMutableArray array];
@@ -392,6 +398,7 @@ static void RVDetachFromLayout(UIView *v) {
             ancestor = ancestor.superview;
         }
         v.translatesAutoresizingMaskIntoConstraints = YES;
+        objc_setAssociatedObject(v, RVDetachedLayoutKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     } @catch (...) {
     }
 }
@@ -476,7 +483,6 @@ static void RVAttachRingerView(id vc) {
                 if (view) [view setRingerVolume:RVRingerVolume() muted:RVRingerMuted()];
             };
 
-            [rv setRingerVolume:RVRingerVolume() muted:RVRingerMuted()];
             root.clipsToBounds = NO;
             [root addSubview:rv];
         }
@@ -484,21 +490,15 @@ static void RVAttachRingerView(id vc) {
         RVLastRv = rv;
         RVLastRoot = root;
 
+        // 本次布局内复用同一组音量/静音读取结果，避免每趟重复解析控制实例与 getter。
+        BOOL muted = RVRingerMuted();
+        float volume = RVRingerVolume();
+
         RVLayoutRinger(root, rv);
         MRUContinuousSliderView *pri = RVPrimarySlider(root);
         if (pri) [rv copyBorderFrom:pri];
         RVLayoutHeader(root, rv);
-        [rv setRingerVolume:RVRingerVolume() muted:RVRingerMuted()];
-
-        // 记录静音控制解析状态，便于下一轮定位是否拿到实例。
-        @try {
-            SBRingerControl *rc = RVRingerControl();
-            NSUserDefaults *dbg = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
-            [dbg setObject:[NSString stringWithFormat:@"%p", rc] forKey:@"rcPtr"];
-            [dbg setObject:@(RVRingerMuted()) forKey:@"muted"];
-            [dbg synchronize];
-        } @catch (...) {
-        }
+        [rv setRingerVolume:volume muted:muted];
 
         // 首帧异步再排一次头部：背景视图/喇叭可能在本次布局后才完成约束定位。
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -672,7 +672,7 @@ __attribute__((constructor)) static void RVInstall(void) {
             }
             NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
             [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.4.4" forKey:@"version"];
+            [marker setObject:@"1.4.5" forKey:@"version"];
             [marker synchronize];
         } @catch (...) {
         }

@@ -7,10 +7,12 @@
 
 ## 行为
 
-- 挂载到 `MRUVolumeViewController` 的现有音量视图下方，追加铃声滑条。
-- 铃声音量读写走 `AVSystemController sharedAVSystemController`，类别 `RingerVolume`。
-- 铃声静音走 `SBVolumeControl sharedInstance → ringerControl`（`SBRingerControl`），
-  点按铃铛切换静音并刷新图标。
+- 挂载到 `MRUVolumeViewController` 的音量视图，展开态在媒体卡右侧并排追加铃声卡。
+- 铃声音量读写走 `AVSystemController sharedAVSystemController`，类别 `Ringtone`。
+- 铃声静音经初始化钩子捕获 `SBRingerControl`（兜底 `SBControlCenterRingerSwitchController` /
+  `SBSoundController` / `SBVolumeControl` 一层对象 ivar 解析）；点按铃铛切换静音，
+  滑条拖到 0% 联动静音、离开 0% 恢复，铃铛在 `bell.fill` / `bell.slash.fill` 间切换。
+- 头部喇叭按非空标签识别真喇叭，解绑系统约束后居中到媒体卡上方；铃铛挂到铃声卡上方同行。
 
 ## 打包方式
 

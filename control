@@ -1,6 +1,6 @@
 Package: com.fan.ring
 Name: 铃声音量
-Version: 1.4.4
+Version: 1.4.5
 Architecture: iphoneos-arm64e
 Description: 控制中心追加铃声音量竖向滑条与静音切换；边框对齐媒体卡、喇叭对齐左卡上方、拖动选择触感反馈
 Maintainer: qq570749533
