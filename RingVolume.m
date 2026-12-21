@@ -23,7 +23,20 @@
 #pragma mark - 常量
 
 static NSString *const RVRingerCategory = @"Ringtone";
-static NSString *const RVPrefsSuite = @"com.fan.ring";
+
+// 固定私有类指针缓存：门禁比较走指针，避免每次遍历分配 NSStringFromClass。
+static Class gVolumeVCCls = Nil;
+static Class gVolumeViewCls = Nil;
+static Class MRUVolumeVCClass(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ gVolumeVCCls = objc_getClass("MRUVolumeViewController"); });
+    return gVolumeVCCls;
+}
+static Class MRUVolumeViewClass(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ gVolumeViewCls = objc_getClass("MRUVolumeView"); });
+    return gVolumeViewCls;
+}
 // 经 SBRingerControl / SBVolumeControl 初始化钩子捕获的铃声控制实例（弱引用）。
 static __weak SBRingerControl *RVCapturedRinger = nil;
 // 最近一次挂载的铃声滑条与其内容视图，供背景布局回调再次重排头部。
@@ -495,13 +508,13 @@ static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
 static void RVAttachRingerView(id vc) {
     @try {
         // 门禁：只处理音量模块自身的控制器与内容视图。
-        if (![NSStringFromClass([vc class]) isEqualToString:@"MRUVolumeViewController"]) return;
+        if ([vc class] != MRUVolumeVCClass()) return;
         // 模块出现时再补装静音控制钩子（构造函数阶段类可能尚未 realized）。
         RVInstallRingerHooks();
 
         UIView *root = [(UIViewController *)vc view];
         if (!root) return;
-        if (![NSStringFromClass(root.class) isEqualToString:@"MRUVolumeView"]) return;
+        if ([root class] != MRUVolumeViewClass()) return;
 
         MRUContinuousSliderView *pri = RVPrimarySlider(root);
         MRUContinuousSliderView *sec = RVSecondarySlider(root);
@@ -707,10 +720,6 @@ __attribute__((constructor)) static void RVInstall(void) {
                 RVSwizzle(bgView, @selector(layoutSubviews),
                           (IMP)rv_bg_view_layoutSubviews, &rv_orig_bgViewLayout);
             }
-            NSUserDefaults *marker = [[NSUserDefaults alloc] initWithSuiteName:RVPrefsSuite];
-            [marker setObject:[NSDate date] forKey:@"loadedAt"];
-            [marker setObject:@"1.0" forKey:@"version"];
-            [marker synchronize];
         } @catch (...) {
         }
     });

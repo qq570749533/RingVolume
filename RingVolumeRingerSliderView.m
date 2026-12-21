@@ -6,11 +6,18 @@
 static NSString *const RVBackdropRecipe = @"modulesBackgroundSheer";
 static NSString *const RVFillRecipe = @"moduleFill.highlight.generatedRecipe";
 
+static Class gMaterialCls = Nil;
+static Class MaterialClass(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ gMaterialCls = objc_getClass("MTMaterialView"); });
+    return gMaterialCls;
+}
+
 // 运行时按类名取 MTMaterialView，调用 +materialViewWithRecipeNamed:；
 // 类/选择器缺失或异常时返回 nil，由调用方兜底为纯色视图。
 static UIView *RVMakeMaterial(NSString *recipe) {
     @try {
-        Class matCls = objc_getClass("MTMaterialView");
+        Class matCls = MaterialClass();
         if (!matCls) return nil;
         SEL sel = @selector(materialViewWithRecipeNamed:);
         if (![matCls respondsToSelector:sel]) return nil;
@@ -168,7 +175,7 @@ static UIView *RVMakeMaterial(NSString *recipe) {
         NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:source];
         while (stack.count > 0) {
             UIView *v = [stack lastObject]; [stack removeLastObject];
-            if ([NSStringFromClass(v.class) isEqualToString:@"MTMaterialView"] && v.layer.borderWidth > bestW) {
+            if ([v class] == MaterialClass() && v.layer.borderWidth > bestW) {
                 best = v.layer; bestW = v.layer.borderWidth;
             }
             for (UIView *s in v.subviews) [stack addObject:s];
