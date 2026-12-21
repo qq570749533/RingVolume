@@ -37,6 +37,20 @@ static Class MRUVolumeViewClass(void) {
     dispatch_once(&once, ^{ gVolumeViewCls = objc_getClass("MRUVolumeView"); });
     return gVolumeViewCls;
 }
+
+// 读取路径固定私有类指针：非 nil 才缓存，类若晚加载下次仍可补上。
+static Class RVClassFromSlot(const char *name, Class *slot) {
+    if (*slot) return *slot;
+    Class c = objc_getClass(name);
+    if (c) *slot = c;
+    return c;
+}
+static Class gRingerCls = Nil, gSwitchCls = Nil, gSoundCls = Nil, gVolumeCtlCls = Nil, gAVCls = Nil;
+static Class RVRingerControlClass(void)  { return RVClassFromSlot("SBRingerControl", &gRingerCls); }
+static Class RVRingerSwitchCls(void)     { return RVClassFromSlot("SBControlCenterRingerSwitchController", &gSwitchCls); }
+static Class RVSoundControllerCls(void)  { return RVClassFromSlot("SBSoundController", &gSoundCls); }
+static Class RVVolumeControlCls(void)    { return RVClassFromSlot("SBVolumeControl", &gVolumeCtlCls); }
+static Class RVAVSystemControllerCls(void) { return RVClassFromSlot("AVSystemController", &gAVCls); }
 // 经 SBRingerControl / SBVolumeControl 初始化钩子捕获的铃声控制实例（弱引用）。
 static __weak SBRingerControl *RVCapturedRinger = nil;
 // 最近一次挂载的铃声滑条与其内容视图，供背景布局回调再次重排头部。
@@ -135,7 +149,7 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
 
 static AVSystemController *RVAVSystemController(void) {
     @try {
-        Class cls = objc_getClass("AVSystemController");
+        Class cls = RVAVSystemControllerCls();
         if (!cls) return nil;
         if (![cls respondsToSelector:@selector(sharedAVSystemController)]) return nil;
         return (AVSystemController *)[cls sharedAVSystemController];
@@ -176,25 +190,25 @@ static SBRingerControl *RVRingerControl(void) {
         if (RVCapturedRinger) return RVCapturedRinger;
 
         // 路径一：SBRingerControl 自身单例（若存在）。
-        Class rcCls = objc_getClass("SBRingerControl");
+        Class rcCls = RVRingerControlClass();
         if (rcCls && [rcCls respondsToSelector:@selector(sharedInstance)]) {
             id rc = [rcCls sharedInstance];
             if (rc) return (SBRingerControl *)rc;
         }
         // 路径二：控制中心静音开关控制器共享实例（一层 ivar 找状态/铃声控制）。
-        Class swCls = objc_getClass("SBControlCenterRingerSwitchController");
+        Class swCls = RVRingerSwitchCls();
         if (swCls && [swCls respondsToSelector:@selector(sharedInstance)]) {
             SBRingerControl *rc = RVRingerControlInObject([swCls sharedInstance]);
             if (rc) return rc;
         }
         // 路径三：系统声音控制器共享实例（一层 ivar 兜底）。
-        Class scCls = objc_getClass("SBSoundController");
+        Class scCls = RVSoundControllerCls();
         if (scCls && [scCls respondsToSelector:@selector(sharedInstance)]) {
             SBRingerControl *rc = RVRingerControlInObject([scCls sharedInstance]);
             if (rc) return rc;
         }
         // 路径四：SBVolumeControl 持有者经 KVC 取内部 ringerControl（含 soundController 嵌套）。
-        Class vcCls = objc_getClass("SBVolumeControl");
+        Class vcCls = RVVolumeControlCls();
         if (vcCls && [vcCls respondsToSelector:@selector(sharedInstance)]) {
             id vc = [vcCls sharedInstance];
             if (vc) {
