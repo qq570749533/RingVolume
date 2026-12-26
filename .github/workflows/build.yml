@@ -6,6 +6,9 @@ on:
     tags: [ "v*" ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 # Intel 镜像秒分配；arm64 池在公开仓库常排 15 分钟后被 capacity constraints 放弃。
 # 全程不装 Homebrew：签名用系统 codesign，打包用 python3 手搓 deb，冷启动三分钟内出包。
 jobs:
