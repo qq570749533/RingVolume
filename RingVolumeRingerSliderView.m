@@ -89,6 +89,7 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
 @property (nonatomic, readwrite) UIImageView *glyphView;
 @property (nonatomic, strong) UILabel *percentLabel;
 @property (nonatomic, assign) BOOL backdropAdopted;   // 原生背景是否已克隆换上
+@property (nonatomic, assign) BOOL labelHighBand;      // 百分比标签当前是否处于 >49% 配色档
 @property (nonatomic, assign) BOOL muted;
 @property (nonatomic, assign) CGPoint touchStart;
 @property (nonatomic, assign) NSTimeInterval touchStartTime;
@@ -287,6 +288,9 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
 - (void)copyBorderFrom:(UIView *)source {
     @try {
         if (!source) return;
+        // 已经拷到过一次就跳过：本方法在每次布局都被调用，
+        // 而系统卡片子树扫描（每节点看 borderWidth）没必要逐帧重跑。
+        if (self.layer.borderWidth > 0.0) return;
         CALayer *best = source.layer;
         CGFloat bestW = source.layer.borderWidth;
         NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:source];
@@ -348,16 +352,22 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
     self.muted = muted;
 
     [self refreshGlyph];
-    [self refreshFill];
+    [self refreshFill];   // 内含 setNeedsLayout，不必再单独调一次
     [self updateLabel];
-    [self setNeedsLayout];
 }
 
 - (void)refreshGlyph {
-    NSString *name = self.muted ? @"bell.slash.fill" : @"bell.fill";
-    UIImage *img = [UIImage systemImageNamed:name] ?: [UIImage systemImageNamed:@"bell.fill"];
-    self.glyphView.image = img;
-    self.glyphView.alpha = 1.0;
+    // 两张图标只解一次；systemImageNamed: 每帧调用会白走一次缓存查找。
+    static UIImage *bellImage = nil;
+    static UIImage *bellSlashImage = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        bellImage = [UIImage systemImageNamed:@"bell.fill"];
+        bellSlashImage = [UIImage systemImageNamed:@"bell.slash.fill"] ?: bellImage;
+    });
+    UIImage *img = self.muted ? bellSlashImage : bellImage;
+    if (img && self.glyphView.image != img) self.glyphView.image = img;
+    if (self.glyphView.alpha != 1.0) self.glyphView.alpha = 1.0;
 }
 
 - (void)refreshFill {
@@ -365,9 +375,14 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
 }
 
 - (void)updateLabel {
-    self.percentLabel.text = [NSString stringWithFormat:@"%d%%", (int)roundf(self.ringerValue * 100.0)];
+    NSString *text = [NSString stringWithFormat:@"%d%%", (int)roundf(self.ringerValue * 100.0)];
+    BOOL high = self.ringerValue > 0.49;
+    // 文本/配色没变就不回写：setText:/textColor 都会触发标签重排。
+    if ([self.percentLabel.text isEqualToString:text] && self.labelHighBand == high) return;
+    self.labelHighBand = high;
+    if (![self.percentLabel.text isEqualToString:text]) self.percentLabel.text = text;
     // 数值大于 49%：#99DDDD；小于等于 49%：#003500。
-    if (self.ringerValue > 0.49) {
+    if (high) {
         self.percentLabel.textColor = [UIColor colorWithRed:0.600 green:0.867 blue:0.867 alpha:1.0];
     } else {
         self.percentLabel.textColor = [UIColor colorWithRed:0.000 green:0.208 blue:0.000 alpha:1.0];

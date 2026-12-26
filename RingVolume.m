@@ -63,6 +63,7 @@ static MRUContinuousSliderView *RVSecondarySlider(UIView *root);
 static MRUContinuousSliderView *RVPrimarySlider(UIView *root);
 static UIView *RVOverlayAncestor(UIView *root);
 static UIView *RVFindView(UIView *view, NSString *cls);
+static UIView *RVVolumeBackgroundView(UIView *overlay);
 static void RVInstallRingerHooks(void);
 static void RVSetFrameSnap(UIView *v, CGRect f);
 static void RVSetMuted(BOOL muted);
@@ -110,7 +111,7 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
 
         // 背景改系统原生：从音量卡原生背景视图克隆材质（recipe/group 同源，只换一次）。
         UIView *overlay = RVOverlayAncestor(root);
-        UIView *nativeBg = overlay ? RVFindView(overlay, @"MRUVolumeBackgroundView") : nil;
+        UIView *nativeBg = RVVolumeBackgroundView(overlay);
         if (!nativeBg) nativeBg = pri ?: sec;
         [rv adoptNativeBackdropFrom:nativeBg];
 
@@ -192,7 +193,21 @@ static SBRingerControl *RVRingerControlInObject(id obj) {
     return nil;
 }
 
+// 解析链只在前两次尝试；命中过一次就缓存，后续布局回调直接返回，避免每帧跑 ivar 扫描。
+static SBRingerControl *RVRingerControlResolve(void);
+static __weak SBRingerControl *RVCachedRinger = nil;
+
 static SBRingerControl *RVRingerControl(void) {
+    SBRingerControl *rc = RVCapturedRinger;
+    if (rc) return rc;
+    rc = RVCachedRinger;
+    if (rc) return rc;
+    rc = RVRingerControlResolve();
+    if (rc) RVCachedRinger = rc;
+    return rc;
+}
+
+static SBRingerControl *RVRingerControlResolve(void) {
     @try {
         // 优先：初始化钩子捕获的实例。
         if (RVCapturedRinger) return RVCapturedRinger;
@@ -242,7 +257,13 @@ static SBRingerControl *RVRingerControl(void) {
     return nil;
 }
 
-static float RVRingerVolume(void) {
+// 音量读取是 Celestial 同步 XPC，布局回调里每帧读一次代价明显：
+// 热路径走 0.5s TTL 缓存，自己写入时同步刷新缓存，读数始终与刚写入的一致。
+static const NSTimeInterval RVVolumeCacheTTL = 0.5;
+static float RVVolumeCacheValue = 0.0f;
+static NSTimeInterval RVVolumeCacheStamp = 0.0;
+
+static float RVRingerVolumeFresh(void) {
     @try {
         AVSystemController *avsc = RVAVSystemController();
         if (!avsc) return 0.0;
@@ -255,8 +276,22 @@ static float RVRingerVolume(void) {
     }
 }
 
+static float RVRingerVolume(void) {
+    NSTimeInterval now = CACurrentMediaTime();
+    if (RVVolumeCacheStamp > 0.0 && now - RVVolumeCacheStamp < RVVolumeCacheTTL) {
+        return RVVolumeCacheValue;
+    }
+    float v = RVRingerVolumeFresh();
+    RVVolumeCacheValue = v;
+    RVVolumeCacheStamp = now;
+    return v;
+}
+
 static void RVSetRingerVolume(float volume) {
     @try {
+        // 先更新缓存再写入：无论系统是否立即回读，界面都先跟手。
+        RVVolumeCacheValue = volume;
+        RVVolumeCacheStamp = CACurrentMediaTime();
         AVSystemController *avsc = RVAVSystemController();
         if (!avsc) return;
         if (![avsc respondsToSelector:@selector(setVolumeTo:forCategory:)]) return;
@@ -386,6 +421,18 @@ static UIView *RVFindView(UIView *view, NSString *cls) {
     return nil;
 }
 
+// 系统音量卡背景视图：整树递归 + 每节点 NSStringFromClass 成本高，
+// 命中后缓存，视图离屏（重建）时自动失效重找。
+static __weak UIView *RVCachedBgView = nil;
+
+static UIView *RVVolumeBackgroundView(UIView *overlay) {
+    UIView *bg = RVCachedBgView;
+    if (bg && bg.window) return bg;
+    bg = overlay ? RVFindView(overlay, @"MRUVolumeBackgroundView") : nil;
+    if (bg) RVCachedBgView = bg;
+    return bg;
+}
+
 // 收集类名匹配的直接子视图（按 x 排序）。
 static NSArray<UIView *> *RVCollectDirect(UIView *parent, NSString *cls) {
     NSMutableArray<UIView *> *a = [NSMutableArray array];
@@ -476,7 +523,7 @@ static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
         if (!rv.glyphView) return;
 
         UIView *overlay = RVOverlayAncestor(root);
-        UIView *bg = overlay ? RVFindView(overlay, @"MRUVolumeBackgroundView") : nil;
+        UIView *bg = RVVolumeBackgroundView(overlay);
         UIView *speaker = RVLastSpeaker;
         if (!speaker) {
             speaker = bg ? RVSpeakerAsset(bg) : nil;
@@ -511,7 +558,8 @@ static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
         RVDetachFromLayout(speaker);
         if (speaker.superview != overlay) {
             if (!objc_getAssociatedObject(speaker, RVOrigSuperKey)) {
-                objc_setAssociatedObject(speaker, RVOrigSuperKey, speaker.superview, OBJC_ASSOCIATION_ASSIGN);
+                // RETAIN：原父级若被释放，收回时 [orig addSubview:] 会踩野指针。
+                objc_setAssociatedObject(speaker, RVOrigSuperKey, speaker.superview, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             }
             [overlay addSubview:speaker];
         }
@@ -541,10 +589,12 @@ static void RVAttachRingerView(id vc) {
         MRUContinuousSliderView *pri = RVPrimarySlider(root);
         MRUContinuousSliderView *sec = RVSecondarySlider(root);
         RingVolumeRingerSliderView *rv = RVExistingRinger(root);
+        BOOL created = NO;
         if (!rv) {
             if (!pri && !sec) return;
 
             rv = [[RingVolumeRingerSliderView alloc] init];
+            created = YES;
 
             __weak RingVolumeRingerSliderView *weakView = rv;
             rv.onVolumeChange = ^(float value) { RVSetRingerVolume(value); };
@@ -564,27 +614,47 @@ static void RVAttachRingerView(id vc) {
         RVLastRv = rv;
         RVLastRoot = root;
 
-        // 本次布局内复用同一组音量/静音读取结果，避免每趟重复解析控制实例与 getter。
+        // 本次布局内复用同一组音量/静音读取结果（音量走 0.5s TTL 缓存，不再每帧 XPC）。
         BOOL muted = RVRingerMuted();
         float volume = RVRingerVolume();
 
         RVLayoutRinger(root, rv);
         RVLayoutHeader(root, rv);
-        [rv setRingerVolume:volume muted:muted];
+
+        // 状态没变就不回写：setRingerVolume 内部会 setNeedsLayout，逐帧回写等于自造重排循环。
+        static BOOL rvHasState = NO;
+        static BOOL rvLastMuted = NO;
+        static float rvLastVolume = -1.0f;
+        if (!rvHasState || created || muted != rvLastMuted || fabsf(volume - rvLastVolume) > 0.0005f) {
+            rvHasState = YES;
+            rvLastMuted = muted;
+            rvLastVolume = volume;
+            [rv setRingerVolume:volume muted:muted];
+        }
 
         // 首帧异步再排一次头部：背景视图/喇叭可能在本次布局后才完成约束定位。
-        dispatch_async(dispatch_get_main_queue(), ^{
-            @try {
-                RingVolumeRingerSliderView *r2 = RVLastRv;
-                UIView *rt2 = RVLastRoot;
-                if (r2 && rt2) {
-                    RVLayoutRinger(rt2, r2);
-                    RVLayoutHeader(rt2, r2);
-                    [r2 setRingerVolume:RVRingerVolume() muted:RVRingerMuted()];
+        // 本方法挂在 viewDidLayoutSubviews 上，展开动画期间逐帧触发；
+        // 只在首次出现或展开/收起切换时补这一次，避免每帧再排一趟全量布局。
+        static NSInteger rvLastExpandedFlag = -1;
+        static BOOL rvDeferPending = NO;
+        NSInteger expandedFlag = (RVIsExpanded(root) && pri) ? 1 : 0;
+        BOOL needDefer = created || rvLastExpandedFlag != expandedFlag;
+        rvLastExpandedFlag = expandedFlag;
+        if (needDefer && !rvDeferPending) {
+            rvDeferPending = YES;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                rvDeferPending = NO;
+                @try {
+                    RingVolumeRingerSliderView *r2 = RVLastRv;
+                    UIView *rt2 = RVLastRoot;
+                    if (r2 && rt2) {
+                        RVLayoutRinger(rt2, r2);
+                        RVLayoutHeader(rt2, r2);
+                    }
+                } @catch (...) {
                 }
-            } @catch (...) {
-            }
-        });
+            });
+        }
     } @catch (...) {
     }
 }
