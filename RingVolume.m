@@ -61,6 +61,8 @@ static __weak UIView *RVLastSpeaker = nil;
 
 static MRUContinuousSliderView *RVSecondarySlider(UIView *root);
 static MRUContinuousSliderView *RVPrimarySlider(UIView *root);
+static UIView *RVOverlayAncestor(UIView *root);
+static UIView *RVFindView(UIView *view, NSString *cls);
 static void RVInstallRingerHooks(void);
 static void RVSetFrameSnap(UIView *v, CGRect f);
 static void RVSetMuted(BOOL muted);
@@ -105,6 +107,12 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
             return;
         }
         rv.hidden = NO;
+
+        // 背景改系统原生：从音量卡原生背景视图克隆材质（recipe/group 同源，只换一次）。
+        UIView *overlay = RVOverlayAncestor(root);
+        UIView *nativeBg = overlay ? RVFindView(overlay, @"MRUVolumeBackgroundView") : nil;
+        if (!nativeBg) nativeBg = pri ?: sec;
+        [rv adoptNativeBackdropFrom:nativeBg];
 
         // 描边对齐媒体卡：拷系统卡片自身层（0.5pt 白）边框到铃声卡背景层。
         [rv copyBorderFrom:pri];

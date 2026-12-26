@@ -1,10 +1,13 @@
 #import "RingVolumeRingerSliderView.h"
 #import <objc/runtime.h>
 
-// 与系统媒体卡一致的材质配方（iOS 16.5 真机日志采集，参考 Ring(yandevelop) 同款）。
-// backdrop：卡片背景毛玻璃；fill：底部填充材料，按填充高度裁剪。
-static NSString *const RVBackdropRecipe = @"modulesBackgroundSheer";
+// fill：底部填充材料，按填充高度裁剪，用系统 highlight 填充配方。
 static NSString *const RVFillRecipe = @"moduleFill.highlight.generatedRecipe";
+// backdrop：优先克隆系统音量卡原生背景实例的 recipe / group（见 adoptNativeBackdropFrom:），
+// 以下候选仅在拿不到原生实例时兜底。
+static NSArray<NSString *> *RVBackdropRecipes(void) {
+    return @[@"modulesBackground", @"modulesBackgroundSheer", @"moduleBackground"];
+}
 
 static Class gMaterialCls = Nil;
 static Class MaterialClass(void) {
@@ -31,12 +34,59 @@ static UIView *RVMakeMaterial(NSString *recipe) {
     }
 }
 
+// 取字符串属性（配方名 / 分组名）：先试公开 getter 名，再兜底 ivar 键名，全部 @try 兜底。
+static NSString *RVStringProp(id obj, NSArray<NSString *> *keys) {
+    for (NSString *k in keys) {
+        @try {
+            id v = [obj valueForKey:k];
+            if ([v isKindOfClass:[NSString class]] && [(NSString *)v length] > 0) return v;
+        } @catch (...) {
+        }
+    }
+    return nil;
+}
+
+// 在系统原生卡片子树里广度优先找一个材质视图（MTMaterialView 及其它 *MaterialView 子类）。
+static UIView *RVFindNativeMaterial(UIView *source) {
+    @try {
+        if (!source) return nil;
+        Class matCls = MaterialClass();
+        NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:source];
+        while (queue.count > 0) {
+            UIView *v = queue.firstObject;
+            [queue removeObjectAtIndex:0];
+            if (v != source) {
+                if ((matCls && [v isKindOfClass:matCls]) ||
+                    [NSStringFromClass([v class]) containsString:@"MaterialView"]) {
+                    return v;
+                }
+            }
+            [queue addObjectsFromArray:v.subviews];
+        }
+    } @catch (...) {
+    }
+    return nil;
+}
+
+// 建背景材质：克隆到的 recipe 优先，失败再逐个试候选配方。
+static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
+    NSMutableArray<NSString *> *cands = [NSMutableArray array];
+    if (recipe) [cands addObject:recipe];
+    [cands addObjectsFromArray:RVBackdropRecipes()];
+    for (NSString *r in cands) {
+        UIView *m = RVMakeMaterial(r);
+        if (m) return m;
+    }
+    return nil;
+}
+
 @interface RingVolumeRingerSliderView ()
 @property (nonatomic, strong) UIView *backdropView;   // 卡片背景材质（毛玻璃）
 @property (nonatomic, strong) UIView *fillClip;       // 填充裁剪容器（按填充高度裁剪）
 @property (nonatomic, strong) UIView *fillMaterial;   // 底部填充材料
 @property (nonatomic, readwrite) UIImageView *glyphView;
 @property (nonatomic, strong) UILabel *percentLabel;
+@property (nonatomic, assign) BOOL backdropAdopted;   // 原生背景是否已克隆换上
 @property (nonatomic, assign) BOOL muted;
 @property (nonatomic, assign) CGPoint touchStart;
 @property (nonatomic, assign) NSTimeInterval touchStartTime;
@@ -59,13 +109,14 @@ static UIView *RVMakeMaterial(NSString *recipe) {
     self.clipsToBounds = YES;
     self.backgroundColor = [UIColor clearColor];
 
-    // 背景：优先系统毛玻璃材质，兜底淡白透纯色。
-    UIView *backdrop = RVMakeMaterial(RVBackdropRecipe);
+    // 背景：优先系统毛玻璃材质，兜底淡白透纯色；原生实例到位后由 adoptNativeBackdropFrom: 换上。
+    UIView *backdrop = RVMakeBackdropFromRecipe(nil);
     if (!backdrop) {
         backdrop = [[UIView alloc] init];
         backdrop.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.10];
     }
     backdrop.clipsToBounds = YES;
+    backdrop.userInteractionEnabled = NO;
     _backdropView = backdrop;
     [self addSubview:_backdropView];
 
@@ -162,6 +213,60 @@ static UIView *RVMakeMaterial(NSString *recipe) {
         if (!self.feedback) self.feedback = [[UISelectionFeedbackGenerator alloc] init];
         [self.feedback selectionChanged];
         [self.feedback prepare];
+    } @catch (...) {
+    }
+}
+
+#pragma mark - 系统原生背景
+
+// 背景改成系统原生：在系统音量卡背景子树里找原生材质实例，克隆它的 recipe 与 group，
+// 让本卡毛玻璃/亮暗/取景与旁边媒体卡完全同源；只换一次，拿不到原生实例就保留现有兜底。
+- (void)adoptNativeBackdropFrom:(UIView *)source {
+    if (self.backdropAdopted || !source) return;
+    @try {
+        UIView *native = RVFindNativeMaterial(source);
+        if (!native) return;
+
+        NSString *recipe = RVStringProp(native, @[@"recipeName", @"_recipeName"]);
+        NSString *group = RVStringProp(native, @[@"groupName", @"_groupName"]);
+
+        UIView *mat = nil;
+        // 原生若是 UIVisualEffectView，直接复用它的 effect，参数与系统一字不差。
+        if ([native isKindOfClass:[UIVisualEffectView class]]) {
+            UIVisualEffectView *v = [[UIVisualEffectView alloc] initWithEffect:((UIVisualEffectView *)native).effect];
+            v.userInteractionEnabled = NO;
+            mat = v;
+        } else {
+            mat = RVMakeBackdropFromRecipe(recipe);
+        }
+        if (!mat) return;
+
+        // group 必须与原生一致：分组不同取的是另一组 backdrop，会发灰发暗。
+        if (group) {
+            @try { [mat setValue:group forKey:@"groupName"]; } @catch (...) {}
+        }
+        @try {
+            NSNumber *w = [native valueForKey:@"weighting"];
+            if (w) [mat setValue:w forKey:@"weighting"];
+        } @catch (...) {}
+
+        mat.clipsToBounds = YES;
+        mat.userInteractionEnabled = NO;
+        mat.frame = _backdropView ? _backdropView.frame : self.bounds;
+        [self insertSubview:mat atIndex:0];
+        [_backdropView removeFromSuperview];
+        _backdropView = mat;
+
+        // 原生描边若装在材质层上，一并继承。
+        @try {
+            if (native.layer.borderWidth > 0.0) {
+                mat.layer.borderWidth = native.layer.borderWidth;
+                mat.layer.borderColor = native.layer.borderColor;
+            }
+        } @catch (...) {}
+
+        self.backdropAdopted = YES;
+        [self setNeedsLayout];
     } @catch (...) {
     }
 }

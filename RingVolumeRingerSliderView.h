@@ -27,6 +27,10 @@ NS_ASSUME_NONNULL_BEGIN
 // 从系统媒体卡背景拷贝描边，保持两边边框一致。
 - (void)copyBorderFrom:(UIView *)source;
 
+/// 背景改用系统原生材质：从 source 子树里克隆原生材质实例的 recipe / group（只换一次）。
+/// 拿不到原生实例时保持现有兜底外观。
+- (void)adoptNativeBackdropFrom:(UIView *)source;
+
 @end
 
 NS_ASSUME_NONNULL_END
