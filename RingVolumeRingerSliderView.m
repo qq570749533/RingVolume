@@ -115,7 +115,7 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
         backdrop = [[UIView alloc] init];
         backdrop.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.10];
     }
-    backdrop.clipsToBounds = YES;
+    backdrop.clipsToBounds = NO;   // 圆角交给卡片自身一次裁剪，材质层不再套第二层遮罩
     backdrop.userInteractionEnabled = NO;
     _backdropView = backdrop;
     [self addSubview:_backdropView];
@@ -158,14 +158,19 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
     CGRect b = self.bounds;
 
     // 圆角：优先外部传入（对齐系统 continuousSliderCornerRadius），否则按短边比例。
+    // 连续曲率 + 只在卡片自身做一次裁剪：材质层不再套第二层圆角遮罩，
+    // 否则两层圆角半径/曲率差一点，四个角就会挤出一圈亮边（玻璃反光感）。
     CGFloat R = self.cornerRadius;
     if (R <= 0.0) R = MIN(b.size.width, b.size.height) * 0.11;
     self.layer.cornerRadius = R;
     self.layer.masksToBounds = YES;
+    if (@available(iOS 13.0, *)) {
+        self.layer.cornerCurve = kCACornerCurveContinuous;
+    }
 
     _backdropView.frame = b;
-    _backdropView.layer.cornerRadius = R;
-    _backdropView.layer.masksToBounds = YES;
+    _backdropView.layer.cornerRadius = 0.0;
+    _backdropView.layer.masksToBounds = NO;
 
     CGFloat h = b.size.height;
     CGFloat fillH = h * MAX(0.0, MIN(1.0, self.ringerValue));
@@ -250,28 +255,22 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
             if (w) [mat setValue:w forKey:@"weighting"];
         } @catch (...) {}
 
-        mat.clipsToBounds = YES;
+        mat.clipsToBounds = NO;
         mat.userInteractionEnabled = NO;
         mat.frame = _backdropView ? _backdropView.frame : self.bounds;
         [self insertSubview:mat atIndex:0];
         [_backdropView removeFromSuperview];
         _backdropView = mat;
 
-        // 原生描边若装在材质层上，一并继承。
-        @try {
-            if (native.layer.borderWidth > 0.0) {
-                mat.layer.borderWidth = native.layer.borderWidth;
-                mat.layer.borderColor = native.layer.borderColor;
-            }
-        } @catch (...) {}
-
+        // 不在材质层上再加描边：原生材质自带边缘，再叠一层白边会在四角挤出亮反光。
         self.backdropAdopted = YES;
         [self setNeedsLayout];
     } @catch (...) {
     }
 }
 
-// 扫描滑条自身层与各 MTMaterialView 层，取边框最宽者（系统卡片可见描边在滑条自身层 0.5pt）。
+// 描边只画在卡片自身一层（对齐系统卡片可见的 0.5pt 细边）；
+// 背景材质层不再单独描边，避免双层白边在圆角处叠亮。
 - (void)copyBorderFrom:(UIView *)source {
     @try {
         if (!source) return;
@@ -286,9 +285,8 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
             for (UIView *s in v.subviews) [stack addObject:s];
         }
         if (best && bestW > 0.0) {
-            _backdropView.layer.borderWidth = best.borderWidth;
-            _backdropView.layer.borderColor = best.borderColor;
-            _backdropView.layer.cornerRadius = best.cornerRadius;
+            self.layer.borderWidth = best.borderWidth;
+            self.layer.borderColor = best.borderColor;
         }
     } @catch (...) {
     }
