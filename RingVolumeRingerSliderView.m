@@ -8,6 +8,8 @@ static NSString *const RVFillRecipe = @"moduleFill.highlight.generatedRecipe";
 static NSArray<NSString *> *RVBackdropRecipes(void) {
     return @[@"modulesBackground", @"modulesBackgroundSheer", @"moduleBackground"];
 }
+// 背景材质统一压一档 alpha：与媒体卡同色，但材质自带的边缘反光被抹平。
+static const CGFloat RVBackdropAlpha = 0.98;
 
 static Class gMaterialCls = Nil;
 static Class MaterialClass(void) {
@@ -117,6 +119,7 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
     }
     backdrop.clipsToBounds = NO;   // 圆角交给卡片自身一次裁剪，材质层不再套第二层遮罩
     backdrop.userInteractionEnabled = NO;
+    backdrop.alpha = RVBackdropAlpha;
     _backdropView = backdrop;
     [self addSubview:_backdropView];
 
@@ -255,8 +258,18 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
             if (w) [mat setValue:w forKey:@"weighting"];
         } @catch (...) {}
 
+        // 模糊半径/取景倍率也照抄原生：半径偏小会显得比媒体卡更透，透出背后内容。
+        for (NSString *k in @[@"blurRadius", @"backdropScale", @"useSettingsBackdrop", @"luminanceAlpha"]) {
+            @try {
+                id v = [native valueForKey:k];
+                if (v) [mat setValue:v forKey:k];
+            } @catch (...) {}
+        }
+
         mat.clipsToBounds = NO;
         mat.userInteractionEnabled = NO;
+        // 压掉材质自带的一档透明度：0.98 仍与媒体卡同色，但四角那圈边缘反光被抹平。
+        mat.alpha = RVBackdropAlpha;
         mat.frame = _backdropView ? _backdropView.frame : self.bounds;
         [self insertSubview:mat atIndex:0];
         [_backdropView removeFromSuperview];
