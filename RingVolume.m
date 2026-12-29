@@ -98,16 +98,16 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
         // 圆角对齐系统卡片。
         CGFloat radius = RVSliderCornerRadius(pri);
         if (radius <= 0.0) radius = RVSliderCornerRadius(sec);
-        rv.cornerRadius = radius;
+        if (rv.cornerRadius != radius) rv.cornerRadius = radius;
 
         BOOL expanded = RVIsExpanded(root) && pri;
         if (!expanded) {
             // 紧凑态（收起的控制中心）：铃声卡不显示，避免第二条卡片被挤到屏幕边缘露出一截。
-            rv.hidden = YES;
-            if (sec) sec.hidden = YES;
+            if (!rv.hidden) rv.hidden = YES;
+            if (sec && !sec.hidden) sec.hidden = YES;
             return;
         }
-        rv.hidden = NO;
+        if (rv.hidden) rv.hidden = NO;
 
         // 背景改系统原生：从音量卡原生背景视图克隆材质（recipe/group 同源，只换一次）。
         UIView *overlay = RVOverlayAncestor(root);
@@ -142,10 +142,10 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
         }
 
         // 隐藏系统自带的第二条滑条，避免与铃声卡片重叠显示。
-        if (sec) sec.hidden = YES;
+        if (sec && !sec.hidden) sec.hidden = YES;
 
         // 仅在槽位变化时重写 frame，避免拖动时每帧与系统布局打架造成晃动。
-        rv.translatesAutoresizingMaskIntoConstraints = YES;
+        if (!rv.translatesAutoresizingMaskIntoConstraints) rv.translatesAutoresizingMaskIntoConstraints = YES;
         if (!CGRectEqualToRect(rv.frame, target)) {
             [NSLayoutConstraint deactivateConstraints:rv.constraints];
             RVSetFrameSnap(rv, target);
@@ -507,6 +507,9 @@ static void RVDetachFromLayout(UIView *v) {
 static void RVSetFrameSnap(UIView *v, CGRect f) {
     @try {
         if (!v) return;
+        // frame 未变不写、也不杀动画：三路 layout 同帧重复进来时，
+        // 无条件 removeAllAnimations 会反复打断系统展开动画。
+        if (CGRectEqualToRect(v.frame, f)) return;
         [v.layer removeAllAnimations];
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
@@ -514,6 +517,78 @@ static void RVSetFrameSnap(UIView *v, CGRect f) {
         [CATransaction commit];
     } @catch (...) {
     }
+}
+
+// 头部布局签名：三路 layout 回调（音量 VC / 背景 VC / 背景 view）同帧重复触发，
+// 输入（几何 + 父级归属 + 展开态）未变时整趟跳过，避免重复 convertRect 与写 frame。
+// 签名在布局完成后按落定值存档：系统在背景布局里改动 pri/喇叭位置时输入必变，
+// 背景两路仍会照常重排，不会被误合并掉。
+typedef struct {
+    BOOL valid;
+    BOOL expanded;
+    __unsafe_unretained UIView *root;
+    __unsafe_unretained UIView *rv;
+    __unsafe_unretained UIView *overlay;
+    __unsafe_unretained UIView *speaker;
+    __unsafe_unretained UIView *speakerSuper;
+    __unsafe_unretained UIView *glyphSuper;
+    CGRect rootBounds;
+    CGRect overlayBounds;
+    CGRect priFrame;
+    CGRect rvFrame;
+    CGSize speakerSize;
+    CGFloat speakerY;
+    CGAffineTransform rootTransform;
+    CGAffineTransform overlayTransform;
+    CGAffineTransform rvTransform;
+    CGAffineTransform priTransform;
+    CGAffineTransform speakerTransform;
+} RVHeaderSig;
+static RVHeaderSig rvHeaderSig;
+
+static RVHeaderSig RVHeaderSigMake(UIView *root, RingVolumeRingerSliderView *rv,
+                                   UIView *overlay, UIView *speaker,
+                                   UIView *pri, BOOL expanded) {
+    RVHeaderSig sig = {0};
+    sig.valid = YES;
+    sig.expanded = expanded;
+    sig.root = root;
+    sig.rv = rv;
+    sig.overlay = overlay;
+    sig.speaker = speaker;
+    sig.speakerSuper = speaker ? speaker.superview : nil;
+    sig.glyphSuper = rv.glyphView.superview;
+    sig.rootBounds = root.bounds;
+    sig.overlayBounds = overlay ? overlay.bounds : CGRectZero;
+    sig.priFrame = pri ? pri.frame : CGRectZero;
+    sig.rvFrame = rv.frame;
+    sig.speakerSize = speaker ? speaker.bounds.size : CGSizeZero;
+    sig.speakerY = speaker ? speaker.frame.origin.y : 0.0;
+    // convertRect 受祖先 transform 影响，展开动画若只动 transform 也必须重排。
+    sig.rootTransform = root.transform;
+    sig.overlayTransform = overlay ? overlay.transform : CGAffineTransformIdentity;
+    sig.rvTransform = rv.transform;
+    sig.priTransform = pri ? pri.transform : CGAffineTransformIdentity;
+    sig.speakerTransform = speaker ? speaker.transform : CGAffineTransformIdentity;
+    return sig;
+}
+
+static BOOL RVHeaderSigEqual(RVHeaderSig a, RVHeaderSig b) {
+    return a.valid && b.valid && a.expanded == b.expanded &&
+           a.root == b.root && a.rv == b.rv && a.overlay == b.overlay &&
+           a.speaker == b.speaker && a.speakerSuper == b.speakerSuper &&
+           a.glyphSuper == b.glyphSuper &&
+           CGRectEqualToRect(a.rootBounds, b.rootBounds) &&
+           CGRectEqualToRect(a.overlayBounds, b.overlayBounds) &&
+           CGRectEqualToRect(a.priFrame, b.priFrame) &&
+           CGRectEqualToRect(a.rvFrame, b.rvFrame) &&
+           CGSizeEqualToSize(a.speakerSize, b.speakerSize) &&
+           a.speakerY == b.speakerY &&
+           CGAffineTransformEqualToTransform(a.rootTransform, b.rootTransform) &&
+           CGAffineTransformEqualToTransform(a.overlayTransform, b.overlayTransform) &&
+           CGAffineTransformEqualToTransform(a.rvTransform, b.rvTransform) &&
+           CGAffineTransformEqualToTransform(a.priTransform, b.priTransform) &&
+           CGAffineTransformEqualToTransform(a.speakerTransform, b.speakerTransform);
 }
 
 // 展开态：铃铛挂到外层 overlay 右卡上方，与系统喇叭同一行。
@@ -530,17 +605,29 @@ static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
             RVLastSpeaker = speaker;
         }
 
+        BOOL expanded = RVIsExpanded(root);
+        MRUContinuousSliderView *pri = expanded ? RVPrimarySlider(root) : nil;
+        // 签名里是裸指针只作身份比较；与弱引用缓存对不上说明旧视图已释放，作废签名。
+        if (rvHeaderSig.root != RVLastRoot || rvHeaderSig.rv != RVLastRv ||
+            rvHeaderSig.speaker != RVLastSpeaker) {
+            rvHeaderSig.valid = NO;
+        }
+        if (RVHeaderSigEqual(rvHeaderSig,
+                             RVHeaderSigMake(root, rv, overlay, speaker, pri, expanded))) {
+            return;
+        }
+
         // 紧凑态：铃铛收回卡片内；喇叭归还系统原父级，交回系统布局。
-        if (!RVIsExpanded(root)) {
+        if (!expanded) {
             if (rv.glyphView.superview != rv) [rv addSubview:rv.glyphView];
             if (speaker && speaker.superview == overlay) {
                 UIView *orig = objc_getAssociatedObject(speaker, RVOrigSuperKey);
                 if (orig) [orig addSubview:speaker];
             }
+            rvHeaderSig = RVHeaderSigMake(root, rv, overlay, speaker, pri, expanded);
             return;
         }
 
-        MRUContinuousSliderView *pri = RVPrimarySlider(root);
         if (!overlay || !pri || !speaker) return;
 
         CGRect rightRect = [rv convertRect:rv.bounds toView:overlay];
@@ -571,6 +658,7 @@ static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
             [overlay addSubview:rv.glyphView];
         }
         RVSetFrameSnap(rv.glyphView, CGRectMake(rightCenterX - 18.0, iconCenterY - 18.0, 36.0, 36.0));
+        rvHeaderSig = RVHeaderSigMake(root, rv, overlay, speaker, pri, expanded);
     } @catch (...) {
     }
 }
@@ -618,6 +706,25 @@ static void RVAttachRingerView(id vc) {
         BOOL muted = RVRingerMuted();
         float volume = RVRingerVolume();
 
+        // 挂载签名合并：几何/展开态/音量/静音全未变时整趟跳过（布局回调同帧
+        // 重复、或 setNeedsLayout 自激时不再重跑全量布局）。签名按布局落定值
+        // 存档，系统把 pri 重新居中后 pri.frame 与存档必不同，下一趟照常纠正。
+        static BOOL rvAttachSigValid = NO;
+        static __weak UIView *rvAttachSigRoot = nil;
+        static __weak RingVolumeRingerSliderView *rvAttachSigRv = nil;
+        static CGRect rvAttachSigRootBounds, rvAttachSigPriFrame, rvAttachSigSecFrame;
+        static BOOL rvAttachSigExpanded = NO, rvAttachSigMuted = NO;
+        static float rvAttachSigVolume = -1.0f;
+        BOOL attachExpanded = (RVIsExpanded(root) && pri) ? YES : NO;
+        if (!created && rvAttachSigValid && rvAttachSigRoot == root && rvAttachSigRv == rv &&
+            CGRectEqualToRect(rvAttachSigRootBounds, root.bounds) &&
+            CGRectEqualToRect(rvAttachSigPriFrame, pri ? pri.frame : CGRectZero) &&
+            CGRectEqualToRect(rvAttachSigSecFrame, sec ? sec.frame : CGRectZero) &&
+            rvAttachSigExpanded == attachExpanded && rvAttachSigMuted == muted &&
+            fabsf(volume - rvAttachSigVolume) <= 0.0005f) {
+            return;
+        }
+
         RVLayoutRinger(root, rv);
         RVLayoutHeader(root, rv);
 
@@ -632,12 +739,22 @@ static void RVAttachRingerView(id vc) {
             [rv setRingerVolume:volume muted:muted];
         }
 
+        rvAttachSigValid = YES;
+        rvAttachSigRoot = root;
+        rvAttachSigRv = rv;
+        rvAttachSigRootBounds = root.bounds;
+        rvAttachSigPriFrame = pri ? pri.frame : CGRectZero;
+        rvAttachSigSecFrame = sec ? sec.frame : CGRectZero;
+        rvAttachSigExpanded = attachExpanded;
+        rvAttachSigMuted = muted;
+        rvAttachSigVolume = volume;
+
         // 首帧异步再排一次头部：背景视图/喇叭可能在本次布局后才完成约束定位。
         // 本方法挂在 viewDidLayoutSubviews 上，展开动画期间逐帧触发；
         // 只在首次出现或展开/收起切换时补这一次，避免每帧再排一趟全量布局。
         static NSInteger rvLastExpandedFlag = -1;
         static BOOL rvDeferPending = NO;
-        NSInteger expandedFlag = (RVIsExpanded(root) && pri) ? 1 : 0;
+        NSInteger expandedFlag = attachExpanded ? 1 : 0;
         BOOL needDefer = created || rvLastExpandedFlag != expandedFlag;
         rvLastExpandedFlag = expandedFlag;
         if (needDefer && !rvDeferPending) {

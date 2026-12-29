@@ -1,5 +1,6 @@
 #import "RingVolumeRingerSliderView.h"
 #import <objc/runtime.h>
+#import <QuartzCore/QuartzCore.h>
 
 // fill：底部填充材料，按填充高度裁剪，用系统 highlight 填充配方。
 static NSString *const RVFillRecipe = @"moduleFill.highlight.generatedRecipe";
@@ -96,6 +97,13 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
 @property (nonatomic, assign) BOOL touchMoved;
 @property (nonatomic, strong) UISelectionFeedbackGenerator *feedback;
 @property (nonatomic, assign) NSInteger lastStep;
+@property (nonatomic, assign) NSInteger lastLabelPercent;   // -1 表示尚未渲染
+@property (nonatomic, assign) NSInteger lastWrittenPercent; // 上次已写系统的量化百分比，-1 表示未写
+@property (nonatomic, assign) NSTimeInterval lastVolumeWriteTime;
+@property (nonatomic, assign) float pendingVolume;          // 待合并写入的最新值
+@property (nonatomic, assign) BOOL hasPendingVolume;
+@property (nonatomic, assign) BOOL volumeFlushScheduled;
+@property (nonatomic, assign) NSInteger volumeFlushGeneration;
 @end
 
 @implementation RingVolumeRingerSliderView
@@ -103,6 +111,8 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (!self) return self;
+    _lastLabelPercent = -1;
+    _lastWrittenPercent = -1;
     [self buildSubviews];
     [self setupGestures];
     return self;
@@ -210,6 +220,43 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
     [self updateLabel];
     [self refreshGlyph];
     [self fireHaptic];
+    [self scheduleVolumeWrite:v];
+}
+
+// 音量写入合并：onVolumeChange 是同步 Celestial XPC，拖动 60-120Hz 事件逐个
+// 直写太贵。量化到 1% 且两次写入至少间隔 16ms，中间值只留最新一个待写，
+// 松手/取消时补写精确终值，界面填充仍每事件跟手。
+- (void)scheduleVolumeWrite:(float)v {
+    self.pendingVolume = v;
+    self.hasPendingVolume = YES;
+    NSInteger percent = (NSInteger)roundf(v * 100.0f);
+    if (percent == self.lastWrittenPercent) return;
+    NSTimeInterval now = CACurrentMediaTime();
+    if (now - self.lastVolumeWriteTime >= 0.016) {
+        [self flushPendingVolume];
+        return;
+    }
+    if (self.volumeFlushScheduled) return;
+    self.volumeFlushScheduled = YES;
+    NSInteger generation = ++self.volumeFlushGeneration;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.016 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || generation != self.volumeFlushGeneration) return;
+        self.volumeFlushScheduled = NO;
+        [self flushPendingVolume];
+    });
+}
+
+- (void)flushPendingVolume {
+    if (!self.hasPendingVolume) return;
+    self.hasPendingVolume = NO;
+    self.volumeFlushScheduled = NO;
+    self.volumeFlushGeneration++; // 作废已排队的合并写入
+    float v = self.pendingVolume;
+    self.lastWrittenPercent = (NSInteger)roundf(v * 100.0f);
+    self.lastVolumeWriteTime = CACurrentMediaTime();
     if (self.onVolumeChange) self.onVolumeChange(v);
 }
 
@@ -316,6 +363,8 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
     self.touchStartTime = t.timestamp;
     self.touchMoved = NO;
     self.lastStep = -1;
+    self.lastWrittenPercent = -1;
+    self.lastVolumeWriteTime = 0;
     @try {
         if (!self.feedback) self.feedback = [[UISelectionFeedbackGenerator alloc] init];
         [self.feedback prepare];
@@ -335,6 +384,7 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self flushPendingVolume]; // 松手补写精确终值，再处理短按静音
     UITouch *t = [touches anyObject];
     // 短按且未拖动：切换静音。
     if (!self.touchMoved && t && (t.timestamp - self.touchStartTime) < 0.35) {
@@ -343,6 +393,7 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
 }
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self flushPendingVolume];
 }
 
 #pragma mark - 状态刷新
@@ -375,12 +426,14 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
 }
 
 - (void)updateLabel {
-    NSString *text = [NSString stringWithFormat:@"%d%%", (int)roundf(self.ringerValue * 100.0)];
+    NSInteger percent = (NSInteger)roundf(self.ringerValue * 100.0f);
     BOOL high = self.ringerValue > 0.49;
-    // 文本/配色没变就不回写：setText:/textColor 都会触发标签重排。
-    if ([self.percentLabel.text isEqualToString:text] && self.labelHighBand == high) return;
+    // 百分比/配色没变就不格式化、不回写：stringWithFormat 与 setText:
+    // 都会在拖动热路径上白付分配与标签重排。
+    if (percent == self.lastLabelPercent && self.labelHighBand == high) return;
+    self.lastLabelPercent = percent;
     self.labelHighBand = high;
-    if (![self.percentLabel.text isEqualToString:text]) self.percentLabel.text = text;
+    self.percentLabel.text = [NSString stringWithFormat:@"%ld%%", (long)percent];
     // 数值大于 49%：#99DDDD；小于等于 49%：#003500。
     if (high) {
         self.percentLabel.textColor = [UIColor colorWithRed:0.600 green:0.867 blue:0.867 alpha:1.0];
