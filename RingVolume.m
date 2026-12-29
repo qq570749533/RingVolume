@@ -101,11 +101,9 @@ static void RVLayoutRinger(UIView *root, RingVolumeRingerSliderView *rv) {
         }
         if (rv.hidden) rv.hidden = NO;
 
-        // 背景改系统原生：从音量卡原生背景视图克隆材质（recipe/group 同源，只换一次）。
-        UIView *overlay = RVOverlayAncestor(root);
-        UIView *nativeBg = RVVolumeBackgroundView(overlay);
-        if (!nativeBg) nativeBg = pri ?: sec;
-        [rv adoptNativeBackdropFrom:nativeBg];
+        // 外观与左侧系统音量滑条统一：背景/填充材质和百分比字体都从
+        // primary 子树克隆（只换一次），不再取外层背景视图的偏透材质。
+        [rv adoptNativeStyleFromPrimarySlider:pri];
 
         // 描边对齐媒体卡：拷系统卡片自身层（0.5pt 白）边框到铃声卡背景层。
         [rv copyBorderFrom:pri];

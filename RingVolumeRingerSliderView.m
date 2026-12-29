@@ -4,13 +4,11 @@
 
 // fill：底部填充材料，按填充高度裁剪，用系统 highlight 填充配方。
 static NSString *const RVFillRecipe = @"moduleFill.highlight.generatedRecipe";
-// backdrop：优先克隆系统音量卡原生背景实例的 recipe / group（见 adoptNativeBackdropFrom:），
+// backdrop：优先克隆左侧系统音量滑条的背景材质（见 adoptNativeStyleFromPrimarySlider:），
 // 以下候选仅在拿不到原生实例时兜底。
 static NSArray<NSString *> *RVBackdropRecipes(void) {
     return @[@"modulesBackground", @"modulesBackgroundSheer", @"moduleBackground"];
 }
-// 背景材质统一压一档 alpha：与媒体卡同色，但材质自带的边缘反光被抹平。
-static const CGFloat RVBackdropAlpha = 0.98;
 
 static Class gMaterialCls = Nil;
 static Class MaterialClass(void) {
@@ -49,26 +47,110 @@ static NSString *RVStringProp(id obj, NSArray<NSString *> *keys) {
     return nil;
 }
 
-// 在系统原生卡片子树里广度优先找一个材质视图（MTMaterialView 及其它 *MaterialView 子类）。
-static UIView *RVFindNativeMaterial(UIView *source) {
-    @try {
-        if (!source) return nil;
-        Class matCls = MaterialClass();
-        NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:source];
-        while (queue.count > 0) {
-            UIView *v = queue.firstObject;
-            [queue removeObjectAtIndex:0];
-            if (v != source) {
-                if ((matCls && [v isKindOfClass:matCls]) ||
-                    [NSStringFromClass([v class]) containsString:@"MaterialView"]) {
-                    return v;
+static BOOL RVIsMaterialView(UIView *view) {
+    Class matCls = MaterialClass();
+    return (matCls && [view isKindOfClass:matCls]) ||
+           [NSStringFromClass([view class]) containsString:@"MaterialView"];
+}
+
+// 左侧 primary 子树里要克隆的三样：全尺寸背景材质、moduleFill 填充材质、
+// 百分比标签。真机层级里背景与填充材质换算到 primary 坐标都是全尺寸，
+// 靠 recipe 区分（填充为 moduleFill.*），背景再按可见性/配方/层级打分，
+// 避免选到隐藏的 modules 材质或 iOS27 玻璃叠加层。
+typedef struct {
+    __unsafe_unretained UIView *background;
+    NSInteger backgroundScore;
+    __unsafe_unretained UIView *fill;
+    NSInteger fillScore;
+    __unsafe_unretained UILabel *label;
+    NSInteger labelScore;
+    NSInteger visited;
+} RVPrimaryStyle;
+
+static void RVScanPrimaryStyle(UIView *view, UIView *root, NSInteger depth,
+                               BOOL visibleChain, RVPrimaryStyle *style) {
+    if (!view || !root || !style || depth > 12 || style->visited > 500) return;
+    for (UIView *v in view.subviews) {
+        style->visited++;
+        BOOL visible = visibleChain && !v.hidden && v.alpha > 0.01;
+        CGRect frame = [v convertRect:v.bounds toView:root];
+        BOOL fullSize = frame.size.width >= root.bounds.size.width * 0.9 &&
+                        frame.size.height >= root.bounds.size.height * 0.9;
+        // 填充材质的父级是贴底裁剪容器（高度随音量变）；recipe 读不到时靠它兜底识别。
+        CGRect parentFrame = view == root ? root.bounds : [view convertRect:view.bounds toView:root];
+        BOOL bottomClip = view != root &&
+                          parentFrame.size.width >= root.bounds.size.width * 0.9 &&
+                          parentFrame.size.height < root.bounds.size.height * 0.98 &&
+                          fabs(CGRectGetMaxY(parentFrame) - CGRectGetMaxY(root.bounds)) < 2.0;
+
+        if (RVIsMaterialView(v)) {
+            NSString *recipe = RVStringProp(v, @[@"recipeName", @"_recipeName"]);
+            NSString *lower = recipe.lowercaseString ?: @"";
+            if ([lower containsString:@"modulefill"] || bottomClip) {
+                NSInteger score = 1000 + ([lower containsString:@"modulefill"] ? 300 : 0) +
+                                  (visible ? 200 : 0) + (fullSize ? 100 : 0) - depth * 5;
+                if (score > style->fillScore) {
+                    style->fill = v;
+                    style->fillScore = score;
+                }
+            } else if (fullSize) {
+                NSInteger score = (visible ? 1000 : 0) - depth * 10 + (depth == 0 ? 50 : 0);
+                if ([lower isEqualToString:@"modulessheer"]) score += 300;
+                else if ([lower isEqualToString:@"modulesbackground"]) score += 250;
+                else if ([lower isEqualToString:@"modules"]) score += 200;
+                else if ([lower isEqualToString:@"modulebackground"]) score += 150;
+                else if (lower.length > 0) score += 50;
+                if (score > style->backgroundScore) {
+                    style->background = v;
+                    style->backgroundScore = score;
                 }
             }
-            [queue addObjectsFromArray:v.subviews];
+        } else if ([v isKindOfClass:[UILabel class]]) {
+            UILabel *label = (UILabel *)v;
+            if (label.font.pointSize > 0.0) {
+                BOOL percent = [label.text containsString:@"%"];
+                CGFloat centerDist = fabs(CGRectGetMidX(frame) - CGRectGetMidX(root.bounds)) +
+                                     fabs(CGRectGetMidY(frame) - CGRectGetMidY(root.bounds));
+                NSInteger score = (percent ? 1000 : 0) + (visible ? 200 : 0) -
+                                  (NSInteger)centerDist - depth * 5;
+                if (score > style->labelScore) {
+                    style->label = label;
+                    style->labelScore = score;
+                }
+            }
         }
-    } @catch (...) {
+        RVScanPrimaryStyle(v, root, depth + 1, visible, style);
     }
-    return nil;
+}
+
+// 克隆一个原生材质：recipe 建新实例，再把 group/weighting/模糊等参数照抄。
+// group 真名是 groupNameBase（旧代码只写 groupName 没生效，材质取不到
+// ControlCenterModuleBackground 分组的 backdrop，所以比左侧透）。
+static UIView *RVCloneMaterial(UIView *native) {
+    if (!native) return nil;
+    UIView *mat = nil;
+    if ([native isKindOfClass:[UIVisualEffectView class]]) {
+        mat = [[UIVisualEffectView alloc] initWithEffect:((UIVisualEffectView *)native).effect];
+    } else {
+        NSString *recipe = RVStringProp(native, @[@"recipeName", @"_recipeName"]);
+        if (!recipe) return nil;
+        mat = RVMakeMaterial(recipe);
+    }
+    if (!mat) return nil;
+    for (NSString *k in @[@"groupNameBase", @"groupName", @"weighting", @"blurRadius",
+                          @"backdropScale", @"useSettingsBackdrop", @"luminanceAlpha",
+                          @"zoomEnabled"]) {
+        @try {
+            id value = [native valueForKey:k];
+            if (value) [mat setValue:value forKey:k];
+        } @catch (...) {
+        }
+    }
+    mat.backgroundColor = [UIColor clearColor];
+    mat.clipsToBounds = NO;
+    mat.userInteractionEnabled = NO;
+    mat.alpha = 1.0;
+    return mat;
 }
 
 // 建背景材质：克隆到的 recipe 优先，失败再逐个试候选配方。
@@ -89,8 +171,10 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
 @property (nonatomic, strong) UIView *fillMaterial;   // 底部填充材料
 @property (nonatomic, readwrite) UIImageView *glyphView;
 @property (nonatomic, strong) UILabel *percentLabel;
-@property (nonatomic, assign) BOOL backdropAdopted;   // 原生背景是否已克隆换上
-@property (nonatomic, assign) BOOL labelHighBand;      // 百分比标签当前是否处于 >49% 配色档
+@property (nonatomic, assign) BOOL backdropAdopted;   // 左侧背景材质是否已克隆换上
+@property (nonatomic, assign) BOOL fillAdopted;       // 左侧填充材质是否已克隆换上
+@property (nonatomic, assign) BOOL percentFontAdopted; // 左侧百分比字体是否已抄上
+@property (nonatomic, assign) BOOL labelHighBand;      // 百分比标签当前是否处于 >=50% 配色档
 @property (nonatomic, assign) BOOL muted;
 @property (nonatomic, assign) CGPoint touchStart;
 @property (nonatomic, assign) NSTimeInterval touchStartTime;
@@ -122,7 +206,8 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
     self.clipsToBounds = YES;
     self.backgroundColor = [UIColor clearColor];
 
-    // 背景：优先系统毛玻璃材质，兜底淡白透纯色；原生实例到位后由 adoptNativeBackdropFrom: 换上。
+    // 背景：优先系统毛玻璃材质，兜底淡白透纯色；左侧 primary 到位后
+    // 由 adoptNativeStyleFromPrimarySlider: 换上同源材质。
     UIView *backdrop = RVMakeBackdropFromRecipe(nil);
     if (!backdrop) {
         backdrop = [[UIView alloc] init];
@@ -130,7 +215,7 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
     }
     backdrop.clipsToBounds = NO;   // 圆角交给卡片自身一次裁剪，材质层不再套第二层遮罩
     backdrop.userInteractionEnabled = NO;
-    backdrop.alpha = RVBackdropAlpha;
+    backdrop.alpha = 1.0;
     _backdropView = backdrop;
     [self addSubview:_backdropView];
 
@@ -189,13 +274,16 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
     CGFloat h = b.size.height;
     CGFloat fillH = h * MAX(0.0, MIN(1.0, self.ringerValue));
     _fillClip.frame = CGRectMake(0.0, h - fillH, b.size.width, fillH);
-    _fillMaterial.frame = _fillClip.bounds;
+    // 与左侧原生一致：填充材质保持整卡高度，只靠底部裁剪容器露出一截；
+    // 旧做法把材质压到填充高度，highlight 渐变被压缩，看着比左侧透。
+    _fillMaterial.frame = CGRectMake(0.0, fillH - h, b.size.width, h);
 
     // 铃铛若已被挂到外层头部行，则不在卡片内重新定位。
     if (self.glyphView.superview == self) {
         _glyphView.frame = CGRectMake((b.size.width - 34.0) / 2.0, 24.0, 34.0, 34.0);
     }
-    _percentLabel.frame = CGRectMake(0.0, (h - 18.0) / 2.0, b.size.width, 18.0);
+    CGFloat labelH = MAX(18.0, ceil(_percentLabel.font.lineHeight));
+    _percentLabel.frame = CGRectMake(0.0, (h - labelH) / 2.0, b.size.width, labelH);
 }
 
 #pragma mark - 触控（touches 直接处理）
@@ -273,59 +361,50 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
     }
 }
 
-#pragma mark - 系统原生背景
+#pragma mark - 与左侧系统滑条统一外观
 
-// 背景改成系统原生：在系统音量卡背景子树里找原生材质实例，克隆它的 recipe 与 group，
-// 让本卡毛玻璃/亮暗/取景与旁边媒体卡完全同源；只换一次，拿不到原生实例就保留现有兜底。
-- (void)adoptNativeBackdropFrom:(UIView *)source {
-    if (self.backdropAdopted || !source) return;
+// 背景/填充材质与百分比字体全部抄左侧 primary：背景取可见全尺寸材质、
+// 填充取 moduleFill 材质，recipe/group/weighting/blur 照抄且 alpha=1；
+// 百分比字体抄左侧标签，找不到保留兜底字号。每样只换一次，
+// 没找齐的下次布局再试，找齐后不再扫描 primary 子树。
+- (void)adoptNativeStyleFromPrimarySlider:(UIView *)primary {
+    if (!primary || (self.backdropAdopted && self.fillAdopted && self.percentFontAdopted)) return;
     @try {
-        UIView *native = RVFindNativeMaterial(source);
-        if (!native) return;
+        RVPrimaryStyle style = {0};
+        style.backgroundScore = NSIntegerMin;
+        style.fillScore = NSIntegerMin;
+        style.labelScore = NSIntegerMin;
+        RVScanPrimaryStyle(primary, primary, 0, YES, &style);
+        BOOL changed = NO;
 
-        NSString *recipe = RVStringProp(native, @[@"recipeName", @"_recipeName"]);
-        NSString *group = RVStringProp(native, @[@"groupName", @"_groupName"]);
-
-        UIView *mat = nil;
-        // 原生若是 UIVisualEffectView，直接复用它的 effect，参数与系统一字不差。
-        if ([native isKindOfClass:[UIVisualEffectView class]]) {
-            UIVisualEffectView *v = [[UIVisualEffectView alloc] initWithEffect:((UIVisualEffectView *)native).effect];
-            v.userInteractionEnabled = NO;
-            mat = v;
-        } else {
-            mat = RVMakeBackdropFromRecipe(recipe);
+        if (!self.backdropAdopted && style.background) {
+            UIView *mat = RVCloneMaterial(style.background);
+            if (mat) {
+                mat.frame = _backdropView ? _backdropView.frame : self.bounds;
+                [self insertSubview:mat atIndex:0];
+                [_backdropView removeFromSuperview];
+                _backdropView = mat;
+                self.backdropAdopted = YES;
+                changed = YES;
+            }
         }
-        if (!mat) return;
-
-        // group 必须与原生一致：分组不同取的是另一组 backdrop，会发灰发暗。
-        if (group) {
-            @try { [mat setValue:group forKey:@"groupName"]; } @catch (...) {}
+        if (!self.fillAdopted && style.fill) {
+            UIView *mat = RVCloneMaterial(style.fill);
+            if (mat) {
+                mat.frame = _fillMaterial ? _fillMaterial.frame : self.bounds;
+                [_fillClip addSubview:mat];
+                [_fillMaterial removeFromSuperview];
+                _fillMaterial = mat;
+                self.fillAdopted = YES;
+                changed = YES;
+            }
         }
-        @try {
-            NSNumber *w = [native valueForKey:@"weighting"];
-            if (w) [mat setValue:w forKey:@"weighting"];
-        } @catch (...) {}
-
-        // 模糊半径/取景倍率也照抄原生：半径偏小会显得比媒体卡更透，透出背后内容。
-        for (NSString *k in @[@"blurRadius", @"backdropScale", @"useSettingsBackdrop", @"luminanceAlpha"]) {
-            @try {
-                id v = [native valueForKey:k];
-                if (v) [mat setValue:v forKey:k];
-            } @catch (...) {}
+        if (!self.percentFontAdopted && style.labelScore > 0 && style.label.font) {
+            _percentLabel.font = style.label.font;
+            self.percentFontAdopted = YES;
+            changed = YES;
         }
-
-        mat.clipsToBounds = NO;
-        mat.userInteractionEnabled = NO;
-        // 压掉材质自带的一档透明度：0.98 仍与媒体卡同色，但四角那圈边缘反光被抹平。
-        mat.alpha = RVBackdropAlpha;
-        mat.frame = _backdropView ? _backdropView.frame : self.bounds;
-        [self insertSubview:mat atIndex:0];
-        [_backdropView removeFromSuperview];
-        _backdropView = mat;
-
-        // 不在材质层上再加描边：原生材质自带边缘，再叠一层白边会在四角挤出亮反光。
-        self.backdropAdopted = YES;
-        [self setNeedsLayout];
+        if (changed) [self setNeedsLayout];
     } @catch (...) {
     }
 }
@@ -435,19 +514,15 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
 
 - (void)updateLabel {
     NSInteger percent = (NSInteger)roundf(self.ringerValue * 100.0f);
-    BOOL high = self.ringerValue > 0.49;
+    BOOL high = percent >= 50;
     // 百分比/配色没变就不格式化、不回写：stringWithFormat 与 setText:
     // 都会在拖动热路径上白付分配与标签重排。
     if (percent == self.lastLabelPercent && self.labelHighBand == high) return;
     self.lastLabelPercent = percent;
     self.labelHighBand = high;
     self.percentLabel.text = [NSString stringWithFormat:@"%ld%%", (long)percent];
-    // 数值大于 49%：#99DDDD；小于等于 49%：#003500。
-    if (high) {
-        self.percentLabel.textColor = [UIColor colorWithRed:0.600 green:0.867 blue:0.867 alpha:1.0];
-    } else {
-        self.percentLabel.textColor = [UIColor colorWithRed:0.000 green:0.208 blue:0.000 alpha:1.0];
-    }
+    // 与左侧一致：50% 及以上黑色（压在白色填充上），50% 以下白色（压在深色背景上）。
+    self.percentLabel.textColor = high ? [UIColor blackColor] : [UIColor whiteColor];
 }
 
 @end

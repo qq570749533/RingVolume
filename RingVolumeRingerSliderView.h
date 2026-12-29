@@ -27,9 +27,10 @@ NS_ASSUME_NONNULL_BEGIN
 // 从系统媒体卡背景拷贝描边，保持两边边框一致。
 - (void)copyBorderFrom:(UIView *)source;
 
-/// 背景改用系统原生材质：从 source 子树里克隆原生材质实例的 recipe / group（只换一次）。
-/// 拿不到原生实例时保持现有兜底外观。
-- (void)adoptNativeBackdropFrom:(UIView *)source;
+/// 与左侧系统音量滑条统一外观：从 primary 子树克隆背景/填充材质的
+/// recipe、group、weighting 等参数，并抄百分比标签字体（各只换一次）。
+/// 拿不到对应原生实例时保持现有兜底外观，后续布局再试。
+- (void)adoptNativeStyleFromPrimarySlider:(UIView *)primary;
 
 @end
 
