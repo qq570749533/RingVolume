@@ -592,8 +592,8 @@ static BOOL RVHeaderSigEqual(RVHeaderSig a, RVHeaderSig b) {
            CGAffineTransformEqualToTransform(a.speakerTransform, b.speakerTransform);
 }
 
-// 展开态：铃铛挂到外层 overlay 右卡上方，与系统喇叭同一行。
-// 真喇叭按非空标签识别并居中到左卡上方；不隐藏空路由占位，避免图标消失。
+// 展开态：铃铛挂到外层 overlay 右卡顶部内侧，与系统喇叭同一行。
+// 真喇叭按非空标签识别并居中到左卡顶部内侧；不隐藏空路由占位，避免图标消失。
 static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
     @try {
         if (!rv.glyphView) return;
@@ -639,7 +639,10 @@ static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
         CGFloat leftCenterX = CGRectGetMidX(priAbs);
 
         CGRect spAbs = [speaker convertRect:speaker.bounds toView:overlay];
-        CGFloat iconCenterY = CGRectGetMidY(spAbs);
+        // 图标锚定滑块顶部内侧（与紧凑态 glyph y=24,h=34 的中心一致），
+        // 不再取喇叭原位置：展开首帧喇叭还在头部行、签名去重后不再纠正，
+        // 图标会停在滑块上方与滑块分离。
+        CGFloat iconCenterY = CGRectGetMinY(rightRect) + 41.0;
 
         // 解除喇叭系统约束，并把它移出 bg/pri 动画子树、挂到 overlay，
         // 脱离展开补位动画的父级坐标系，避免随 primary 从中间滑到左卡。
@@ -651,10 +654,10 @@ static void RVLayoutHeader(UIView *root, RingVolumeRingerSliderView *rv) {
             }
             [overlay addSubview:speaker];
         }
-        CGRect spTarget = CGRectMake(leftCenterX - spAbs.size.width / 2.0, spAbs.origin.y, spAbs.size.width, spAbs.size.height);
+        CGRect spTarget = CGRectMake(leftCenterX - spAbs.size.width / 2.0, CGRectGetMinY(priAbs) + 41.0 - spAbs.size.height / 2.0, spAbs.size.width, spAbs.size.height);
         RVSetFrameSnap(speaker, spTarget);
 
-        // 铃铛挂到外层 overlay，右卡上方，与喇叭同一行。
+        // 铃铛挂到外层 overlay，右卡顶部内侧，与喇叭同一行。
         if (rv.glyphView.superview != overlay) {
             [overlay addSubview:rv.glyphView];
         }
