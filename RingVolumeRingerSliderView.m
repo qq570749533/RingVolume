@@ -14,8 +14,8 @@ static const CGFloat RVBackdropAlpha = 0.98;
 
 static Class gMaterialCls = Nil;
 static Class MaterialClass(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ gMaterialCls = objc_getClass("MTMaterialView"); });
+    // 非 nil 才缓存：dispatch_once 会把早期 Nil 钉死，材质永远建不出来。
+    if (!gMaterialCls) gMaterialCls = objc_getClass("MTMaterialView");
     return gMaterialCls;
 }
 
@@ -370,7 +370,9 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
         [self.feedback prepare];
     } @catch (...) {
     }
-    [self applyValue:[self valueForY:self.touchStart.y inView:self]];
+    // 按下先不跳音量：短按是切静音，若按下就 applyValue 跳到手指位置，
+    // 松手再切静音，一次短按同时改音量+切静音互相打架。拖动超过阈值
+    // 或长按松手才落音量（见 touchesMoved/touchesEnded）。
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -380,16 +382,22 @@ static UIView *RVMakeBackdropFromRecipe(NSString *recipe) {
     if (fabs(loc.x - self.touchStart.x) + fabs(loc.y - self.touchStart.y) > 8.0) {
         self.touchMoved = YES;
     }
-    [self applyValue:[self valueForY:loc.y inView:self]];
+    // 未过拖动阈值不落值，留给短按切静音；过了阈值才跟手调音量。
+    if (self.touchMoved) {
+        [self applyValue:[self valueForY:loc.y inView:self]];
+    }
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    [self flushPendingVolume]; // 松手补写精确终值，再处理短按静音
     UITouch *t = [touches anyObject];
-    // 短按且未拖动：切换静音。
+    // 短按且未拖动：只切换静音，不跳音量（按下/移动阶段都没落值）。
     if (!self.touchMoved && t && (t.timestamp - self.touchStartTime) < 0.35) {
         if (self.onToggleMute) self.onToggleMute();
+        return;
     }
+    // 拖动或长按：落到松手位置的音量并补写精确终值。
+    if (t) [self applyValue:[self valueForY:[t locationInView:self].y inView:self]];
+    [self flushPendingVolume];
 }
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
