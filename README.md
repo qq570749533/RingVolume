@@ -1,4 +1,16 @@
-# RingVolume（铃声音量）
+# 铃声音量
+
+铃声音量：控制中心音量长按增加铃声滑条、百分比与静音切换（thin arm64e）
+
+## 基本信息
+
+- 包名：`com.fan.ring`
+- 当前版本：`1.9`
+- 架构：`iphoneos-arm64e`
+- 依赖：`mobilesubstrate, firmware (>= 15.0)`
+- 构建：GitHub Actions，Intel 免 brew（macos-15-intel）
+
+## 详细说明
 
 在控制中心系统音量模块里追加一条铃声音量滑条 + 铃铛静音切换，注入
 `com.apple.springboard`。面向 Dopamine 等 rootless 越狱，arm64e 单切片。
